@@ -1,0 +1,1154 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Editor de PDF Pro — Edição Completa no Navegador</title>
+    
+    <!-- Tailwind CSS para interface moderna e responsiva -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Font Awesome para ícones nítidos -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    
+    <!-- Google Fonts: Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+
+    <!-- PDF.js (Mozilla) para renderizar páginas do PDF com alta qualidade -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    
+    <!-- Fabric.js para manipulação interativa de objetos (texto, imagens, formas, tabelas, desenhos) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.1/fabric.min.js"></script>
+    
+    <!-- pdf-lib para compilar e exportar o arquivo PDF modificado -->
+    <script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            overflow: hidden;
+            user-select: none;
+        }
+
+        /* Barra de rolagem customizada para a área de trabalho */
+        #workspace::-webkit-scrollbar {
+            width: 10px;
+            height: 10px;
+        }
+        #workspace::-webkit-scrollbar-track {
+            background: #1e293b;
+        }
+        #workspace::-webkit-scrollbar-thumb {
+            background: #475569;
+            border-radius: 5px;
+        }
+        #workspace::-webkit-scrollbar-thumb:hover {
+            background: #64748b;
+        }
+
+        /* Sombra realista para a folha do PDF */
+        .pdf-page-wrapper {
+            box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.4), 0 8px 10px -6px rgba(0, 0, 0, 0.3);
+            transition: transform 0.15s ease-out;
+        }
+
+        /* Estilo para inputs de cor */
+        input[type="color"] {
+            -webkit-appearance: none;
+            border: none;
+            padding: 0;
+            cursor: pointer;
+        }
+        input[type="color"]::-webkit-color-swatch-wrapper {
+            padding: 0;
+        }
+        input[type="color"]::-webkit-color-swatch {
+            border: 1px solid #cbd5e1;
+            border-radius: 4px;
+        }
+
+        /* Animação suave para modais e notificações */
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(-8px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .animate-fade-in {
+            animation: fadeIn 0.2s ease-out forwards;
+        }
+    </style>
+</head>
+<body class="bg-slate-900 text-slate-100 flex flex-col h-screen">
+
+    <!-- ================= BARRA SUPERIOR PRINCIPAL ================= -->
+    <header class="bg-slate-800 border-b border-slate-700 px-3 py-2 flex flex-wrap items-center justify-between gap-2 z-30 shadow-md">
+        <!-- Logo e Abertura de Arquivo -->
+        <div class="flex items-center gap-3">
+            <div class="flex items-center gap-2 text-indigo-400 font-bold text-lg tracking-tight">
+                <i class="fa-solid fa-file-pdf text-2xl text-rose-500"></i>
+                <span class="hidden sm:inline text-white">PDF<span class="text-indigo-400">Studio</span></span>
+            </div>
+
+            <div class="h-6 w-px bg-slate-700 mx-1"></div>
+
+            <!-- Botão Carregar PDF -->
+            <label for="pdf-upload" class="cursor-pointer bg-indigo-600 hover:bg-indigo-500 active:bg-indigo-700 text-white text-xs sm:text-sm font-medium px-3 py-2 rounded-lg flex items-center gap-2 transition shadow-sm">
+                <i class="fa-solid fa-folder-open"></i>
+                <span>Abrir PDF</span>
+            </label>
+            <input type="file" id="pdf-upload" accept="application/pdf" class="hidden">
+        </div>
+
+        <!-- Controles de Navegação de Páginas e Zoom -->
+        <div id="nav-controls" class="flex items-center gap-1 sm:gap-2 bg-slate-900/70 px-2.5 py-1.5 rounded-lg border border-slate-700 opacity-50 pointer-events-none transition-opacity">
+            <button id="prev-page" title="Página Anterior" class="p-1.5 hover:bg-slate-700 rounded text-slate-300 hover:text-white disabled:opacity-30">
+                <i class="fa-solid fa-chevron-left"></i>
+            </button>
+            <span class="text-xs sm:text-sm font-medium px-2 whitespace-nowrap">
+                Página <span id="current-page-num" class="text-indigo-400 font-bold">0</span> de <span id="total-pages-num">0</span>
+            </span>
+            <button id="next-page" title="Próxima Página" class="p-1.5 hover:bg-slate-700 rounded text-slate-300 hover:text-white disabled:opacity-30">
+                <i class="fa-solid fa-chevron-right"></i>
+            </button>
+
+            <div class="h-4 w-px bg-slate-700 mx-1"></div>
+
+            <button id="zoom-out" title="Diminuir Zoom" class="p-1.5 hover:bg-slate-700 rounded text-slate-300 hover:text-white">
+                <i class="fa-solid fa-magnifying-glass-minus"></i>
+            </button>
+            <span id="zoom-level" class="text-xs font-mono w-12 text-center">100%</span>
+            <button id="zoom-in" title="Aumentar Zoom" class="p-1.5 hover:bg-slate-700 rounded text-slate-300 hover:text-white">
+                <i class="fa-solid fa-magnifying-glass-plus"></i>
+            </button>
+        </div>
+
+        <!-- Botões de Histórico e Exportação -->
+        <div class="flex items-center gap-2">
+            <div id="history-controls" class="flex items-center gap-1 opacity-50 pointer-events-none">
+                <button id="undo-btn" title="Desfazer (Ctrl+Z)" class="p-2 bg-slate-700/60 hover:bg-slate-700 rounded-lg text-slate-300 hover:text-white transition">
+                    <i class="fa-solid fa-rotate-left"></i>
+                </button>
+                <button id="redo-btn" title="Refazer (Ctrl+Y)" class="p-2 bg-slate-700/60 hover:bg-slate-700 rounded-lg text-slate-300 hover:text-white transition">
+                    <i class="fa-solid fa-rotate-right"></i>
+                </button>
+            </div>
+
+            <button id="export-pdf-btn" disabled class="bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-500 text-white text-xs sm:text-sm font-semibold px-3.5 py-2 rounded-lg flex items-center gap-2 transition shadow-sm cursor-pointer disabled:cursor-not-allowed">
+                <i class="fa-solid fa-download"></i>
+                <span>Baixar PDF Editado</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- ================= BARRA DE FERRAMENTAS DE EDIÇÃO ================= -->
+    <div id="editor-toolbar" class="bg-slate-800/95 border-b border-slate-700 px-3 py-2 flex flex-wrap items-center justify-between gap-3 z-20 opacity-50 pointer-events-none transition-opacity">
+        
+        <!-- Ferramentas Principais -->
+        <div class="flex flex-wrap items-center gap-1.5">
+            <button data-tool="select" class="tool-btn active bg-indigo-600 text-white px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium flex items-center gap-1.5 transition" title="Selecionar, Mover e Redimensionar">
+                <i class="fa-solid fa-arrow-pointer"></i>
+                <span class="hidden md:inline">Selecionar</span>
+            </button>
+
+            <button data-tool="text" class="tool-btn bg-slate-700/70 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium flex items-center gap-1.5 transition" title="Adicionar Caixa de Texto Editável">
+                <i class="fa-solid fa-font"></i>
+                <span class="hidden md:inline">Texto</span>
+            </button>
+
+            <button data-tool="whiteout" class="tool-btn bg-slate-700/70 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium flex items-center gap-1.5 transition" title="Tarja / Apagador (Cobrir texto antigo do PDF)">
+                <i class="fa-solid fa-eraser"></i>
+                <span class="hidden md:inline">Cobrir / Apagar</span>
+            </button>
+
+            <!-- Upload de Imagem -->
+            <label for="image-upload" class="cursor-pointer bg-slate-700/70 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium flex items-center gap-1.5 transition" title="Inserir Imagem ou Logo (PNG/JPG)">
+                <i class="fa-regular fa-image"></i>
+                <span class="hidden md:inline">Imagem</span>
+            </label>
+            <input type="file" id="image-upload" accept="image/png, image/jpeg, image/webp" class="hidden">
+
+            <!-- Menu de Formas e Quadros -->
+            <div class="relative inline-block">
+                <button id="shapes-menu-btn" class="tool-btn bg-slate-700/70 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium flex items-center gap-1.5 transition" title="Inserir Formas e Quadros">
+                    <i class="fa-solid fa-shapes"></i>
+                    <span class="hidden md:inline">Formas</span>
+                    <i class="fa-solid fa-caret-down text-xs"></i>
+                </button>
+                <div id="shapes-dropdown" class="hidden absolute left-0 mt-1.5 w-44 bg-slate-800 border border-slate-600 rounded-lg shadow-xl py-1 z-50 animate-fade-in">
+                    <button data-shape="rect" class="shape-option w-full text-left px-3 py-2 text-sm text-slate-200 hover:bg-indigo-600 flex items-center gap-2">
+                        <i class="fa-regular fa-square w-4"></i> Retângulo / Quadro
+                    </button>
+                    <button data-shape="circle" class="shape-option w-full text-left px-3 py-2 text-sm text-slate-200 hover:bg-indigo-600 flex items-center gap-2">
+                        <i class="fa-regular fa-circle w-4"></i> Círculo / Elipse
+                    </button>
+                    <button data-shape="line" class="shape-option w-full text-left px-3 py-2 text-sm text-slate-200 hover:bg-indigo-600 flex items-center gap-2">
+                        <i class="fa-solid fa-minus w-4"></i> Linha Reta
+                    </button>
+                    <button data-shape="arrow" class="shape-option w-full text-left px-3 py-2 text-sm text-slate-200 hover:bg-indigo-600 flex items-center gap-2">
+                        <i class="fa-solid fa-arrow-right w-4"></i> Seta Indicativa
+                    </button>
+                </div>
+            </div>
+
+            <!-- Botão Adicionar Tabela -->
+            <button id="open-table-modal-btn" class="tool-btn bg-slate-700/70 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium flex items-center gap-1.5 transition" title="Criar Tabela Editável">
+                <i class="fa-solid fa-table"></i>
+                <span class="hidden md:inline">Tabela</span>
+            </button>
+
+            <!-- Desenho Livre / Assinatura -->
+            <button data-tool="draw" class="tool-btn bg-slate-700/70 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium flex items-center gap-1.5 transition" title="Caneta de Desenho Livre / Assinatura">
+                <i class="fa-solid fa-pen-nib"></i>
+                <span class="hidden md:inline">Desenhar / Assinar</span>
+            </button>
+        </div>
+
+        <!-- Painel de Propriedades Contextuais (Cores, Fonte, Tamanho, Excluir) -->
+        <div id="properties-bar" class="flex flex-wrap items-center gap-2 bg-slate-900/80 px-3 py-1 rounded-lg border border-slate-700">
+            
+            <!-- Controles de Texto (Aparecem quando texto está selecionado) -->
+            <div id="text-props" class="hidden items-center gap-1.5 border-r border-slate-700 pr-2">
+                <select id="font-family" class="bg-slate-800 text-slate-200 text-xs rounded px-2 py-1 border border-slate-600 focus:outline-none">
+                    <option value="Arial">Arial</option>
+                    <option value="Helvetica">Helvetica</option>
+                    <option value="Times New Roman">Times New Roman</option>
+                    <option value="Courier New">Courier New</option>
+                    <option value="Georgia">Georgia</option>
+                    <option value="Verdana">Verdana</option>
+                </select>
+                <input type="number" id="font-size" value="18" min="6" max="144" class="w-14 bg-slate-800 text-slate-200 text-xs rounded px-1.5 py-1 border border-slate-600 text-center" title="Tamanho da Fonte">
+                <button id="btn-bold" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-xs font-bold border border-slate-600" title="Negrito">B</button>
+                <button id="btn-italic" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-xs italic border border-slate-600" title="Itálico">I</button>
+            </div>
+
+            <!-- Cor Principal (Texto / Contorno / Caneta) -->
+            <div class="flex items-center gap-1" title="Cor do Texto / Contorno / Traço">
+                <span class="text-[11px] text-slate-400">Cor:</span>
+                <input type="color" id="stroke-color" value="#000000" class="w-6 h-6 rounded">
+            </div>
+
+            <!-- Cor de Preenchimento / Fundo -->
+            <div class="flex items-center gap-1" title="Cor de Preenchimento / Fundo">
+                <span class="text-[11px] text-slate-400">Fundo:</span>
+                <input type="color" id="fill-color" value="#ffffff" class="w-6 h-6 rounded">
+                <button id="transparent-fill-btn" class="text-[11px] px-1.5 py-0.5 bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded text-slate-300" title="Deixar Fundo Transparente">
+                    Sem Fundo
+                </button>
+            </div>
+
+            <!-- Espessura da Borda / Caneta -->
+            <div class="flex items-center gap-1" title="Espessura do Traço / Borda">
+                <span class="text-[11px] text-slate-400">Espessura:</span>
+                <input type="number" id="stroke-width" value="2" min="0" max="30" class="w-12 bg-slate-800 text-slate-200 text-xs rounded px-1 py-0.5 border border-slate-600 text-center">
+            </div>
+
+            <div class="h-4 w-px bg-slate-700 mx-0.5"></div>
+
+            <!-- Ordenação de Camadas e Exclusão -->
+            <button id="bring-front-btn" title="Trazer para Frente" class="p-1.5 hover:bg-slate-700 rounded text-slate-300 hover:text-white text-xs">
+                <i class="fa-solid fa-layer-group"></i>
+            </button>
+            <button id="delete-obj-btn" title="Excluir Elemento Selecionado (Del)" class="p-1.5 bg-rose-600/20 hover:bg-rose-600 text-rose-400 hover:text-white rounded text-xs transition">
+                <i class="fa-solid fa-trash-can"></i>
+            </button>
+        </div>
+    </div>
+
+    <!-- ================= ÁREA CENTRAL DE TRABALHO ================= -->
+    <main id="workspace" class="flex-1 overflow-auto bg-slate-900 relative flex flex-col items-center p-4 sm:p-8">
+        
+        <!-- Tela Inicial (Dropzone) antes de carregar um PDF -->
+        <div id="empty-state" class="my-auto max-w-lg w-full bg-slate-800/80 border-2 border-dashed border-slate-600 hover:border-indigo-500 rounded-2xl p-8 sm:p-12 text-center transition-all cursor-pointer shadow-xl">
+            <div class="w-20 h-20 bg-indigo-500/10 text-indigo-400 rounded-full flex items-center justify-center mx-auto mb-5 text-4xl">
+                <i class="fa-solid fa-cloud-arrow-up"></i>
+            </div>
+            <h1 class="text-xl sm:text-2xl font-bold text-white mb-2">Arraste seu arquivo PDF aqui</h1>
+            <p class="text-slate-400 text-sm mb-6 leading-relaxed">
+                Edite textos, cubra informações antigas, insira imagens, assinaturas, quadros e tabelas diretamente no navegador com 100% de privacidade (seus arquivos não são enviados para nenhum servidor).
+            </p>
+            <button onclick="document.getElementById('pdf-upload').click()" class="bg-indigo-600 hover:bg-indigo-500 text-white font-semibold px-6 py-3 rounded-xl shadow-lg transition inline-flex items-center gap-2">
+                <i class="fa-solid fa-file-circle-plus"></i>
+                <span>Selecionar Arquivo PDF</span>
+            </button>
+        </div>
+
+        <!-- Container onde a página atual do PDF e o Canvas interativo são renderizados -->
+        <div id="canvas-container" class="hidden relative pdf-page-wrapper bg-white my-auto">
+            <!-- Canvas inferior: Renderiza a página original do PDF -->
+            <canvas id="pdf-base-canvas" class="block"></canvas>
+            <!-- Canvas superior: Camada interativa Fabric.js para edições -->
+            <div id="fabric-wrapper" class="absolute inset-0">
+                <canvas id="fabric-overlay-canvas"></canvas>
+            </div>
+        </div>
+
+    </main>
+
+    <!-- ================= MODAL PARA CRIAR TABELA ================= -->
+    <div id="table-modal" class="hidden fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+        <div class="bg-slate-800 border border-slate-700 rounded-2xl max-w-sm w-full p-6 shadow-2xl animate-fade-in">
+            <div class="flex items-center justify-between mb-4">
+                <h3 class="text-lg font-bold text-white flex items-center gap-2">
+                    <i class="fa-solid fa-table text-indigo-400"></i> Inserir Tabela Editável
+                </h3>
+                <button id="close-table-modal" class="text-slate-400 hover:text-white">
+                    <i class="fa-solid fa-xmark text-lg"></i>
+                </button>
+            </div>
+            <p class="text-xs text-slate-400 mb-4">
+                Defina o número de linhas e colunas. Após inserir, dê um <strong>duplo clique</strong> em qualquer célula para digitar o texto.
+            </p>
+            <div class="grid grid-cols-2 gap-4 mb-5">
+                <div>
+                    <label class="block text-xs font-medium text-slate-300 mb-1">Linhas</label>
+                    <input type="number" id="table-rows" value="3" min="1" max="20" class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-white text-sm focus:border-indigo-500 focus:outline-none">
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-slate-300 mb-1">Colunas</label>
+                    <input type="number" id="table-cols" value="3" min="1" max="12" class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-white text-sm focus:border-indigo-500 focus:outline-none">
+                </div>
+            </div>
+            <div class="flex justify-end gap-2">
+                <button id="cancel-table-btn" class="px-4 py-2 rounded-lg bg-slate-700 hover:bg-slate-600 text-sm text-slate-200 transition">Cancelar</button>
+                <button id="confirm-table-btn" class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-semibold text-white transition">Criar Tabela</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ================= OVERLAY DE CARREGAMENTO / EXPORTAÇÃO ================= -->
+    <div id="loading-overlay" class="hidden fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex flex-col items-center justify-center p-4">
+        <div class="w-12 h-12 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin mb-4"></div>
+        <p id="loading-text" class="text-white font-medium text-base">Processando documento...</p>
+    </div>
+
+    <!-- ================= NOTIFICAÇÃO TOAST ================= -->
+    <div id="toast" class="hidden fixed bottom-5 right-5 bg-slate-800 border border-slate-600 text-white px-4 py-3 rounded-xl shadow-2xl flex items-center gap-3 z-50 animate-fade-in">
+        <i id="toast-icon" class="fa-solid fa-circle-info text-indigo-400"></i>
+        <span id="toast-msg" class="text-sm font-medium">Mensagem</span>
+    </div>
+
+    <!-- ================= LÓGICA DO EDITOR DE PDF ================= -->
+    <script>
+        // Configura o Worker do PDF.js
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+        // Estado Global da Aplicação
+        const state = {
+            pdfDoc: null,              // Documento PDF.js carregado
+            pdfBytes: null,            // ArrayBuffer original do PDF para exportação com pdf-lib
+            fileName: 'documento.pdf', // Nome original do arquivo
+            totalPages: 0,
+            currentPage: 1,
+            scale: 1.25,               // Escala de visualização atual
+            baseRenderScale: 2.0,      // Escala de alta resolução (DPI) para nitidez
+            pageStates: {},            // Armazena o JSON do Fabric.js de cada página { 1: json, 2: json... }
+            pageDimensions: {},        // Armazena dimensões originais (em pontos PDF) de cada página
+            history: {},               // Pilha de Undo por página
+            redoHistory: {},           // Pilha de Redo por página
+            isRestoringState: false,   // Evita loop ao restaurar histórico
+            activeTool: 'select'
+        };
+
+        // Referências aos elementos do DOM
+        const pdfUploadInput = document.getElementById('pdf-upload');
+        const imageUploadInput = document.getElementById('image-upload');
+        const emptyState = document.getElementById('empty-state');
+        const canvasContainer = document.getElementById('canvas-container');
+        const baseCanvas = document.getElementById('pdf-base-canvas');
+        const baseCtx = baseCanvas.getContext('2d');
+        const navControls = document.getElementById('nav-controls');
+        const editorToolbar = document.getElementById('editor-toolbar');
+        const historyControls = document.getElementById('history-controls');
+        const exportPdfBtn = document.getElementById('export-pdf-btn');
+        const loadingOverlay = document.getElementById('loading-overlay');
+        const loadingText = document.getElementById('loading-text');
+
+        // Inicializa o Canvas Interativo do Fabric.js
+        const fabricCanvas = new fabric.Canvas('fabric-overlay-canvas', {
+            preserveObjectStacking: true,
+            selection: true
+        });
+
+        // Personalização visual das alças de seleção do Fabric.js
+        fabric.Object.prototype.set({
+            transparentCorners: false,
+            cornerColor: '#4f46e5',
+            cornerStrokeColor: '#ffffff',
+            borderColor: '#4f46e5',
+            cornerSize: 10,
+            padding: 4,
+            cornerStyle: 'circle'
+        });
+
+        // ================= FUNÇÕES AUXILIARES DE UI =================
+        function showLoading(text = 'Processando...') {
+            loadingText.textContent = text;
+            loadingOverlay.classList.remove('hidden');
+        }
+
+        function hideLoading() {
+            loadingOverlay.classList.add('hidden');
+        }
+
+        let toastTimeout;
+        function showToast(msg, type = 'info') {
+            const toast = document.getElementById('toast');
+            const icon = document.getElementById('toast-icon');
+            const msgEl = document.getElementById('toast-msg');
+
+            msgEl.textContent = msg;
+            icon.className = type === 'success' 
+                ? 'fa-solid fa-circle-check text-emerald-400' 
+                : type === 'error' 
+                ? 'fa-solid fa-circle-exclamation text-rose-400' 
+                : 'fa-solid fa-circle-info text-indigo-400';
+
+            toast.classList.remove('hidden');
+            clearTimeout(toastTimeout);
+            toastTimeout = setTimeout(() => toast.classList.add('hidden'), 3500);
+        }
+
+        // ================= CARREGAMENTO DO PDF =================
+        pdfUploadInput.addEventListener('change', async (e) => {
+            const file = e.target.files[0];
+            if (file) await loadPDFFile(file);
+        });
+
+        // Suporte a Arrastar e Soltar (Drag & Drop) na tela inicial
+        emptyState.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            emptyState.classList.add('border-indigo-500', 'bg-slate-800');
+        });
+        emptyState.addEventListener('dragleave', () => {
+            emptyState.classList.remove('border-indigo-500', 'bg-slate-800');
+        });
+        emptyState.addEventListener('drop', async (e) => {
+            e.preventDefault();
+            emptyState.classList.remove('border-indigo-500', 'bg-slate-800');
+            const file = e.dataTransfer.files[0];
+            if (file && file.type === 'application/pdf') {
+                await loadPDFFile(file);
+            } else {
+                showToast('Por favor, selecione um arquivo PDF válido.', 'error');
+            }
+        });
+
+        async function loadPDFFile(file) {
+            try {
+                showLoading('Carregando páginas do PDF...');
+                state.fileName = file.name.replace(/\.pdf$/i, '') + '_editado.pdf';
+                
+                const arrayBuffer = await file.arrayBuffer();
+                // Faz uma cópia segura dos bytes para o pdf-lib usar na exportação final
+                state.pdfBytes = arrayBuffer.slice(0);
+
+                const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
+                state.pdfDoc = await loadingTask.promise;
+                state.totalPages = state.pdfDoc.numPages;
+                state.currentPage = 1;
+                state.pageStates = {};
+                state.pageDimensions = {};
+                state.history = {};
+                state.redoHistory = {};
+
+                // Ativa os controles da interface
+                emptyState.classList.add('hidden');
+                canvasContainer.classList.remove('hidden');
+                navControls.classList.remove('opacity-50', 'pointer-events-none');
+                editorToolbar.classList.remove('opacity-50', 'pointer-events-none');
+                historyControls.classList.remove('opacity-50', 'pointer-events-none');
+                exportPdfBtn.disabled = false;
+
+                document.getElementById('total-pages-num').textContent = state.totalPages;
+
+                await renderPage(state.currentPage);
+                showToast(`PDF carregado com sucesso (${state.totalPages} página${state.totalPages > 1 ? 's' : ''})!`, 'success');
+            } catch (err) {
+                console.error(err);
+                showToast('Erro ao abrir o arquivo PDF. Verifique se não está protegido por senha.', 'error');
+            } finally {
+                hideLoading();
+            }
+        }
+
+        // ================= RENDERIZAÇÃO DE PÁGINA =================
+        async function renderPage(pageNum) {
+            if (!state.pdfDoc) return;
+
+            const page = await state.pdfDoc.getPage(pageNum);
+            
+            // Dimensões originais em pontos PDF (72 DPI)
+            const unscaledViewport = page.getViewport({ scale: 1.0 });
+            state.pageDimensions[pageNum] = {
+                width: unscaledViewport.width,
+                height: unscaledViewport.height
+            };
+
+            // Renderiza o canvas base em alta resolução (2x) para ficar extremamente nítido
+            const highResViewport = page.getViewport({ scale: state.baseRenderScale });
+            baseCanvas.width = highResViewport.width;
+            baseCanvas.height = highResViewport.height;
+
+            // Ajusta o tamanho visual CSS baseado no zoom atual
+            const displayWidth = unscaledViewport.width * state.scale;
+            const displayHeight = unscaledViewport.height * state.scale;
+
+            baseCanvas.style.width = `${displayWidth}px`;
+            baseCanvas.style.height = `${displayHeight}px`;
+            canvasContainer.style.width = `${displayWidth}px`;
+            canvasContainer.style.height = `${displayHeight}px`;
+
+            await page.render({
+                canvasContext: baseCtx,
+                viewport: highResViewport
+            }).promise;
+
+            // Configura o Fabric.js para usar o sistema de coordenadas natural (1:1 com pontos do PDF)
+            // e aplica zoom visual do Fabric para acompanhar a escala da tela
+            fabricCanvas.setDimensions({
+                width: displayWidth,
+                height: displayHeight
+            });
+            fabricCanvas.setZoom(state.scale);
+
+            // Restaura os objetos editados desta página se já existirem
+            state.isRestoringState = true;
+            fabricCanvas.clear();
+            if (state.pageStates[pageNum]) {
+                await new Promise((resolve) => {
+                    fabricCanvas.loadFromJSON(state.pageStates[pageNum], () => {
+                        fabricCanvas.renderAll();
+                        resolve();
+                    });
+                });
+            } else {
+                // Inicializa histórico vazio para esta página
+                state.history[pageNum] = [JSON.stringify(fabricCanvas.toJSON())];
+                state.redoHistory[pageNum] = [];
+            }
+            state.isRestoringState = false;
+
+            // Atualiza indicadores de navegação
+            document.getElementById('current-page-num').textContent = pageNum;
+            document.getElementById('prev-page').disabled = pageNum <= 1;
+            document.getElementById('next-page').disabled = pageNum >= state.totalPages;
+            document.getElementById('zoom-level').textContent = `${Math.round(state.scale * 100)}%`;
+        }
+
+        // Salva o estado atual da página antes de trocar ou exportar
+        function saveCurrentPageState() {
+            if (!state.pdfDoc) return;
+            state.pageStates[state.currentPage] = fabricCanvas.toJSON();
+        }
+
+        // ================= NAVEGAÇÃO E ZOOM =================
+        document.getElementById('prev-page').addEventListener('click', async () => {
+            if (state.currentPage > 1) {
+                saveCurrentPageState();
+                state.currentPage--;
+                await renderPage(state.currentPage);
+            }
+        });
+
+        document.getElementById('next-page').addEventListener('click', async () => {
+            if (state.currentPage < state.totalPages) {
+                saveCurrentPageState();
+                state.currentPage++;
+                await renderPage(state.currentPage);
+            }
+        });
+
+        document.getElementById('zoom-in').addEventListener('click', async () => {
+            if (state.scale < 3.0) {
+                saveCurrentPageState();
+                state.scale = Math.min(3.0, +(state.scale + 0.2).toFixed(2));
+                await renderPage(state.currentPage);
+            }
+        });
+
+        document.getElementById('zoom-out').addEventListener('click', async () => {
+            if (state.scale > 0.5) {
+                saveCurrentPageState();
+                state.scale = Math.max(0.5, +(state.scale - 0.2).toFixed(2));
+                await renderPage(state.currentPage);
+            }
+        });
+
+        // ================= SISTEMA DE HISTÓRICO (UNDO / REDO) =================
+        function recordHistory() {
+            if (state.isRestoringState || !state.pdfDoc) return;
+            const p = state.currentPage;
+            if (!state.history[p]) state.history[p] = [];
+            
+            const currentJson = JSON.stringify(fabricCanvas.toJSON());
+            const lastJson = state.history[p][state.history[p].length - 1];
+            
+            if (currentJson !== lastJson) {
+                state.history[p].push(currentJson);
+                if (state.history[p].length > 30) state.history[p].shift();
+                state.redoHistory[p] = [];
+                saveCurrentPageState();
+            }
+        }
+
+        fabricCanvas.on('object:added', recordHistory);
+        fabricCanvas.on('object:modified', recordHistory);
+        fabricCanvas.on('object:removed', recordHistory);
+
+        document.getElementById('undo-btn').addEventListener('click', () => {
+            const p = state.currentPage;
+            if (state.history[p] && state.history[p].length > 1) {
+                state.isRestoringState = true;
+                const current = state.history[p].pop();
+                state.redoHistory[p].push(current);
+                const previous = state.history[p][state.history[p].length - 1];
+                fabricCanvas.loadFromJSON(previous, () => {
+                    fabricCanvas.renderAll();
+                    saveCurrentPageState();
+                    state.isRestoringState = false;
+                });
+            }
+        });
+
+        document.getElementById('redo-btn').addEventListener('click', () => {
+            const p = state.currentPage;
+            if (state.redoHistory[p] && state.redoHistory[p].length > 0) {
+                state.isRestoringState = true;
+                const next = state.redoHistory[p].pop();
+                state.history[p].push(next);
+                fabricCanvas.loadFromJSON(next, () => {
+                    fabricCanvas.renderAll();
+                    saveCurrentPageState();
+                    state.isRestoringState = false;
+                });
+            }
+        });
+
+        // ================= FERRAMENTAS DE EDIÇÃO =================
+        function setActiveTool(toolName) {
+            state.activeTool = toolName;
+            fabricCanvas.isDrawingMode = (toolName === 'draw');
+
+            // Atualiza visual dos botões da barra
+            document.querySelectorAll('.tool-btn').forEach(btn => {
+                if (btn.dataset.tool === toolName) {
+                    btn.classList.remove('bg-slate-700/70', 'text-slate-200');
+                    btn.classList.add('bg-indigo-600', 'text-white');
+                } else {
+                    btn.classList.add('bg-slate-700/70', 'text-slate-200');
+                    btn.classList.remove('bg-indigo-600', 'text-white');
+                }
+            });
+
+            if (toolName === 'draw') {
+                fabricCanvas.freeDrawingBrush.color = document.getElementById('stroke-color').value;
+                fabricCanvas.freeDrawingBrush.width = parseInt(document.getElementById('stroke-width').value, 10) || 2;
+                showToast('Modo Desenho/Assinatura ativado. Desenhe livremente na página.');
+            }
+        }
+
+        // Cliques nos botões de ferramentas
+        document.querySelectorAll('.tool-btn[data-tool]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const tool = btn.dataset.tool;
+                setActiveTool(tool);
+
+                if (tool === 'text') {
+                    addEditableText();
+                    setActiveTool('select');
+                } else if (tool === 'whiteout') {
+                    addWhiteoutBox();
+                    setActiveTool('select');
+                }
+            });
+        });
+
+        // 1. Adicionar Texto Editável
+        function addEditableText() {
+            const dim = state.pageDimensions[state.currentPage];
+            const textObj = new fabric.IText('Clique duas vezes para editar', {
+                left: dim.width / 2 - 110,
+                top: dim.height / 2 - 20,
+                fontFamily: document.getElementById('font-family').value,
+                fontSize: parseInt(document.getElementById('font-size').value, 10) || 18,
+                fill: document.getElementById('stroke-color').value,
+                backgroundColor: '',
+                editable: true
+            });
+            fabricCanvas.add(textObj);
+            fabricCanvas.setActiveObject(textObj);
+            textObj.enterEditing();
+            textObj.selectAll();
+        }
+
+        // 2. Adicionar Tarja / Apagador (Para cobrir texto original do PDF)
+        function addWhiteoutBox() {
+            const dim = state.pageDimensions[state.currentPage];
+            const fillColor = document.getElementById('fill-color').value;
+            const box = new fabric.Rect({
+                left: dim.width / 2 - 90,
+                top: dim.height / 2 - 15,
+                width: 180,
+                height: 30,
+                fill: fillColor,
+                stroke: '#cbd5e1',
+                strokeWidth: 0.5,
+                strokeDashArray: [3, 3] // Borda pontilhada sutil na edição para facilitar visualização
+            });
+            // Remove borda pontilhada antes de exportar
+            box.set('isWhiteout', true);
+            fabricCanvas.add(box);
+            fabricCanvas.setActiveObject(box);
+            showToast('Posicione a tarja sobre o texto que deseja cobrir e adicione um novo texto por cima.');
+        }
+
+        // 3. Inserir Imagem (PNG/JPG/WebP)
+        imageUploadInput.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = (event) => {
+                fabric.Image.fromURL(event.target.result, (img) => {
+                    const dim = state.pageDimensions[state.currentPage];
+                    // Redimensiona proporcionalmente se a imagem for maior que metade da página
+                    const maxW = dim.width * 0.5;
+                    if (img.width > maxW) {
+                        img.scaleToWidth(maxW);
+                    }
+                    img.set({
+                        left: (dim.width - img.getScaledWidth()) / 2,
+                        top: (dim.height - img.getScaledHeight()) / 2
+                    });
+                    fabricCanvas.add(img);
+                    fabricCanvas.setActiveObject(img);
+                    setActiveTool('select');
+                    showToast('Imagem inserida! Arraste os cantos para redimensionar.', 'success');
+                });
+            };
+            reader.readAsDataURL(file);
+            e.target.value = ''; // Limpa input para permitir reenviar a mesma imagem
+        });
+
+        // 4. Dropdown de Formas e Quadros
+        const shapesMenuBtn = document.getElementById('shapes-menu-btn');
+        const shapesDropdown = document.getElementById('shapes-dropdown');
+
+        shapesMenuBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            shapesDropdown.classList.toggle('hidden');
+        });
+
+        document.addEventListener('click', () => {
+            shapesDropdown.classList.add('hidden');
+        });
+
+        document.querySelectorAll('.shape-option').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const shapeType = btn.dataset.shape;
+                addShape(shapeType);
+                shapesDropdown.classList.add('hidden');
+                setActiveTool('select');
+            });
+        });
+
+        function addShape(type) {
+            const dim = state.pageDimensions[state.currentPage];
+            const stroke = document.getElementById('stroke-color').value;
+            const strokeWidth = parseInt(document.getElementById('stroke-width').value, 10) || 2;
+            const centerX = dim.width / 2;
+            const centerY = dim.height / 2;
+            let obj;
+
+            if (type === 'rect') {
+                obj = new fabric.Rect({
+                    left: centerX - 75,
+                    top: centerY - 50,
+                    width: 150,
+                    height: 100,
+                    fill: 'transparent',
+                    stroke: stroke,
+                    strokeWidth: strokeWidth
+                });
+            } else if (type === 'circle') {
+                obj = new fabric.Circle({
+                    left: centerX - 50,
+                    top: centerY - 50,
+                    radius: 50,
+                    fill: 'transparent',
+                    stroke: stroke,
+                    strokeWidth: strokeWidth
+                });
+            } else if (type === 'line') {
+                obj = new fabric.Line([centerX - 80, centerY, centerX + 80, centerY], {
+                    stroke: stroke,
+                    strokeWidth: strokeWidth
+                });
+            } else if (type === 'arrow') {
+                // Cria uma seta combinando linha e triângulo
+                const line = new fabric.Line([0, 10, 120, 10], {
+                    stroke: stroke,
+                    strokeWidth: strokeWidth,
+                    originY: 'center'
+                });
+                const head = new fabric.Triangle({
+                    width: 14 + strokeWidth,
+                    height: 14 + strokeWidth,
+                    fill: stroke,
+                    left: 120,
+                    top: 10,
+                    angle: 90,
+                    originX: 'center',
+                    originY: 'center'
+                });
+                obj = new fabric.Group([line, head], {
+                    left: centerX - 60,
+                    top: centerY - 10
+                });
+            }
+
+            if (obj) {
+                fabricCanvas.add(obj);
+                fabricCanvas.setActiveObject(obj);
+            }
+        }
+
+        // 5. Gerador de Tabelas Editáveis
+        const tableModal = document.getElementById('table-modal');
+        document.getElementById('open-table-modal-btn').addEventListener('click', () => {
+            tableModal.classList.remove('hidden');
+        });
+        document.getElementById('close-table-modal').addEventListener('click', () => tableModal.classList.add('hidden'));
+        document.getElementById('cancel-table-btn').addEventListener('click', () => tableModal.classList.add('hidden'));
+
+        document.getElementById('confirm-table-btn').addEventListener('click', () => {
+            const rows = Math.min(20, Math.max(1, parseInt(document.getElementById('table-rows').value, 10) || 3));
+            const cols = Math.min(12, Math.max(1, parseInt(document.getElementById('table-cols').value, 10) || 3));
+            createEditableTable(rows, cols);
+            tableModal.classList.add('hidden');
+            setActiveTool('select');
+        });
+
+        function createEditableTable(rows, cols) {
+            const dim = state.pageDimensions[state.currentPage];
+            const cellW = Math.min(110, (dim.width * 0.8) / cols);
+            const cellH = 32;
+            const startX = (dim.width - (cols * cellW)) / 2;
+            const startY = (dim.height - (rows * cellH)) / 2;
+            const strokeColor = document.getElementById('stroke-color').value;
+
+            state.isRestoringState = true;
+            for (let r = 0; r < rows; r++) {
+                for (let c = 0; c < cols; c++) {
+                    const left = startX + c * cellW;
+                    const top = startY + r * cellH;
+
+                    // Fundo e borda da célula
+                    const cellRect = new fabric.Rect({
+                        left: left,
+                        top: top,
+                        width: cellW,
+                        height: cellH,
+                        fill: r === 0 ? '#f1f5f9' : '#ffffff',
+                        stroke: strokeColor,
+                        strokeWidth: 1
+                    });
+
+                    // Texto editável dentro da célula
+                    const cellText = new fabric.IText(r === 0 ? `Coluna ${c + 1}` : 'Texto', {
+                        left: left + 6,
+                        top: top + 8,
+                        fontSize: 12,
+                        fontFamily: 'Arial',
+                        fontWeight: r === 0 ? 'bold' : 'normal',
+                        fill: '#0f172a'
+                    });
+
+                    fabricCanvas.add(cellRect);
+                    fabricCanvas.add(cellText);
+                }
+            }
+            state.isRestoringState = false;
+            recordHistory();
+            fabricCanvas.renderAll();
+            showToast(`Tabela ${rows}x${cols} criada! Dê duplo clique nas células para editar os textos.`, 'success');
+        }
+
+        // ================= PAINEL DE PROPRIEDADES CONTEXTUAIS =================
+        const textProps = document.getElementById('text-props');
+        const fontFamilySelect = document.getElementById('font-family');
+        const fontSizeInput = document.getElementById('font-size');
+        const btnBold = document.getElementById('btn-bold');
+        const btnItalic = document.getElementById('btn-italic');
+        const strokeColorInput = document.getElementById('stroke-color');
+        const fillColorInput = document.getElementById('fill-color');
+        const strokeWidthInput = document.getElementById('stroke-width');
+
+        function updatePropertiesUI() {
+            const activeObj = fabricCanvas.getActiveObject();
+            if (!activeObj) {
+                textProps.classList.add('hidden');
+                textProps.classList.remove('flex');
+                return;
+            }
+
+            if (activeObj.type === 'i-text' || activeObj.type === 'text') {
+                textProps.classList.remove('hidden');
+                textProps.classList.add('flex');
+                fontFamilySelect.value = activeObj.fontFamily || 'Arial';
+                fontSizeInput.value = activeObj.fontSize || 18;
+                strokeColorInput.value = activeObj.fill || '#000000';
+                btnBold.classList.toggle('bg-indigo-600', activeObj.fontWeight === 'bold');
+                btnItalic.classList.toggle('bg-indigo-600', activeObj.fontStyle === 'italic');
+            } else {
+                textProps.classList.add('hidden');
+                textProps.classList.remove('flex');
+                if (activeObj.stroke && typeof activeObj.stroke === 'string') {
+                    strokeColorInput.value = activeObj.stroke;
+                }
+                if (activeObj.fill && typeof activeObj.fill === 'string' && activeObj.fill !== 'transparent') {
+                    fillColorInput.value = activeObj.fill;
+                }
+                if (activeObj.strokeWidth !== undefined) {
+                    strokeWidthInput.value = activeObj.strokeWidth;
+                }
+            }
+        }
+
+        fabricCanvas.on('selection:created', updatePropertiesUI);
+        fabricCanvas.on('selection:updated', updatePropertiesUI);
+        fabricCanvas.on('selection:cleared', updatePropertiesUI);
+
+        // Alterar Cor Principal (Texto ou Contorno)
+        strokeColorInput.addEventListener('input', (e) => {
+            const color = e.target.value;
+            if (fabricCanvas.isDrawingMode) {
+                fabricCanvas.freeDrawingBrush.color = color;
+            }
+            const activeObj = fabricCanvas.getActiveObject();
+            if (!activeObj) return;
+
+            if (activeObj.type === 'i-text' || activeObj.type === 'text') {
+                activeObj.set('fill', color);
+            } else if (activeObj.type === 'group') {
+                activeObj.getObjects().forEach(o => {
+                    if (o.stroke) o.set('stroke', color);
+                    if (o.fill && o.fill !== 'transparent') o.set('fill', color);
+                });
+            } else {
+                activeObj.set('stroke', color);
+            }
+            fabricCanvas.renderAll();
+            recordHistory();
+        });
+
+        // Alterar Cor de Preenchimento / Fundo
+        fillColorInput.addEventListener('input', (e) => {
+            const color = e.target.value;
+            const activeObj = fabricCanvas.getActiveObject();
+            if (!activeObj) return;
+
+            if (activeObj.type === 'i-text' || activeObj.type === 'text') {
+                activeObj.set('backgroundColor', color);
+            } else {
+                activeObj.set('fill', color);
+            }
+            fabricCanvas.renderAll();
+            recordHistory();
+        });
+
+        // Botão Sem Fundo (Transparente)
+        document.getElementById('transparent-fill-btn').addEventListener('click', () => {
+            const activeObj = fabricCanvas.getActiveObject();
+            if (!activeObj) return;
+            if (activeObj.type === 'i-text' || activeObj.type === 'text') {
+                activeObj.set('backgroundColor', '');
+            } else {
+                activeObj.set('fill', 'transparent');
+            }
+            fabricCanvas.renderAll();
+            recordHistory();
+        });
+
+        // Alterar Espessura
+        strokeWidthInput.addEventListener('input', (e) => {
+            const width = parseInt(e.target.value, 10) || 0;
+            if (fabricCanvas.isDrawingMode) {
+                fabricCanvas.freeDrawingBrush.width = Math.max(1, width);
+            }
+            const activeObj = fabricCanvas.getActiveObject();
+            if (activeObj && activeObj.type !== 'i-text') {
+                activeObj.set('strokeWidth', width);
+                fabricCanvas.renderAll();
+                recordHistory();
+            }
+        });
+
+        // Propriedades de Fonte (Família, Tamanho, Negrito, Itálico)
+        fontFamilySelect.addEventListener('change', (e) => {
+            const activeObj = fabricCanvas.getActiveObject();
+            if (activeObj && activeObj.type === 'i-text') {
+                activeObj.set('fontFamily', e.target.value);
+                fabricCanvas.renderAll();
+                recordHistory();
+            }
+        });
+
+        fontSizeInput.addEventListener('input', (e) => {
+            const activeObj = fabricCanvas.getActiveObject();
+            if (activeObj && activeObj.type === 'i-text') {
+                activeObj.set('fontSize', parseInt(e.target.value, 10) || 16);
+                fabricCanvas.renderAll();
+                recordHistory();
+            }
+        });
+
+        btnBold.addEventListener('click', () => {
+            const activeObj = fabricCanvas.getActiveObject();
+            if (activeObj && activeObj.type === 'i-text') {
+                const isBold = activeObj.fontWeight === 'bold';
+                activeObj.set('fontWeight', isBold ? 'normal' : 'bold');
+                btnBold.classList.toggle('bg-indigo-600', !isBold);
+                fabricCanvas.renderAll();
+                recordHistory();
+            }
+        });
+
+        btnItalic.addEventListener('click', () => {
+            const activeObj = fabricCanvas.getActiveObject();
+            if (activeObj && activeObj.type === 'i-text') {
+                const isItalic = activeObj.fontStyle === 'italic';
+                activeObj.set('fontStyle', isItalic ? 'normal' : 'italic');
+                btnItalic.classList.toggle('bg-indigo-600', !isItalic);
+                fabricCanvas.renderAll();
+                recordHistory();
+            }
+        });
+
+        // Trazer para Frente
+        document.getElementById('bring-front-btn').addEventListener('click', () => {
+            const activeObj = fabricCanvas.getActiveObject();
+            if (activeObj) {
+                fabricCanvas.bringToFront(activeObj);
+                fabricCanvas.renderAll();
+                recordHistory();
+            }
+        });
+
+        // Excluir Objeto Selecionado
+        function deleteSelectedObject() {
+            const activeObjects = fabricCanvas.getActiveObjects();
+            if (activeObjects.length) {
+                fabricCanvas.discardActiveObject();
+                activeObjects.forEach((obj) => fabricCanvas.remove(obj));
+                fabricCanvas.renderAll();
+                recordHistory();
+            }
+        }
+        document.getElementById('delete-obj-btn').addEventListener('click', deleteSelectedObject);
+
+        // Atalhos de Teclado (Delete, Ctrl+Z, Ctrl+Y)
+        document.addEventListener('keydown', (e) => {
+            const activeObj = fabricCanvas.getActiveObject();
+            // Não dispara atalhos se o usuário estiver digitando dentro de uma caixa de texto
+            if (activeObj && activeObj.isEditing) return;
+
+            if (e.key === 'Delete' || e.key === 'Backspace') {
+                if (activeObj && document.activeElement.tagName !== 'INPUT') {
+                    e.preventDefault();
+                    deleteSelectedObject();
+                }
+            } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+                e.preventDefault();
+                document.getElementById('undo-btn').click();
+            } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+                e.preventDefault();
+                document.getElementById('redo-btn').click();
+            }
+        });
+
+        // ================= EXPORTAÇÃO DO PDF EDITADO (ALTA RESOLUÇÃO) =================
+        exportPdfBtn.addEventListener('click', async () => {
+            if (!state.pdfBytes) return;
+
+            try {
+                showLoading('Compilando e gerando seu novo PDF...');
+                saveCurrentPageState();
+
+                // Carrega o PDF original com pdf-lib
+                const pdfLibDoc = await PDFLib.PDFDocument.load(state.pdfBytes);
+                const pages = pdfLibDoc.getPages();
+
+                // Para cada página que possui edições, renderiza um canvas offscreen em 3x DPI
+                // e incorpora como imagem PNG transparente perfeitamente alinhada sobre a página original
+                const exportMultiplier = 3; // 3x resolução (aprox. 216-300 DPI) para textos e vetores super nítidos
+
+                for (let i = 0; i < pages.length; i++) {
+                    const pageNum = i + 1;
+                    const pageJson = state.pageStates[pageNum];
+
+                    if (pageJson && pageJson.objects && pageJson.objects.length > 0) {
+                        const pdfPage = pages[i];
+                        const { width, height } = pdfPage.getSize();
+
+                        // Cria um canvas temporário invisível do Fabric.js
+                        const tempCanvasEl = document.createElement('canvas');
+                        const tempFabric = new fabric.StaticCanvas(tempCanvasEl, {
+                            width: width,
+                            height: height
+                        });
+
+                        await new Promise((resolve) => {
+                            tempFabric.loadFromJSON(pageJson, () => {
+                                // Remove guias pontilhadas das caixas "Cobrir/Apagar" antes de salvar
+                                tempFabric.getObjects().forEach(obj => {
+                                    if (obj.strokeDashArray && obj.stroke === '#cbd5e1') {
+                                        obj.set('stroke', 'transparent');
+                                    }
+                                });
+                                tempFabric.renderAll();
+                                resolve();
+                            });
+                        });
+
+                        // Exporta a camada de edições em PNG de altíssima qualidade
+                        const overlayDataUrl = tempFabric.toDataURL({
+                            format: 'png',
+                            multiplier: exportMultiplier
+                        });
+
+                        const pngImage = await pdfLibDoc.embedPng(overlayDataUrl);
+                        pdfPage.drawImage(pngImage, {
+                            x: 0,
+                            y: 0,
+                            width: width,
+                            height: height
+                        });
+
+                        tempFabric.dispose();
+                    }
+                }
+
+                // Salva e inicia o download automático do novo PDF
+                const modifiedPdfBytes = await pdfLibDoc.save();
+                const blob = new Blob([modifiedPdfBytes], { type: 'application/pdf' });
+                const downloadUrl = URL.createObjectURL(blob);
+
+                const a = document.createElement('a');
+                a.href = downloadUrl;
+                a.download = state.fileName;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(downloadUrl);
+
+                showToast('PDF editado baixado com sucesso!', 'success');
+            } catch (err) {
+                console.error('Erro na exportação:', err);
+                showToast('Ocorreu um erro ao gerar o PDF final.', 'error');
+            } finally {
+                hideLoading();
+            }
+        });
+    </script>
+</body>
+</html>
