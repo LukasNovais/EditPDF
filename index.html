@@ -200,14 +200,20 @@
                 <i class="fa-solid fa-pen-nib"></i>
                 <span class="hidden md:inline">Desenhar / Assinar</span>
             </button>
+
+            <!-- Detectar Fonte / Tamanho do Texto Original do PDF -->
+            <button data-tool="eyedropper" class="tool-btn bg-slate-700/70 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium flex items-center gap-1.5 transition" title="Detectar Fonte, Tamanho e Cor de um Texto Específico">
+                <i class="fa-solid fa-eye-dropper"></i>
+                <span class="hidden md:inline">Detectar Fonte</span>
+            </button>
         </div>
 
         <!-- Painel de Propriedades Contextuais (Cores, Fonte, Tamanho, Excluir) -->
         <div id="properties-bar" class="flex flex-wrap items-center gap-2 bg-slate-900/80 px-3 py-1 rounded-lg border border-slate-700">
             
-            <!-- Controles de Texto (Aparecem quando texto está selecionado) -->
-            <div id="text-props" class="hidden items-center gap-1.5 border-r border-slate-700 pr-2">
-                <select id="font-family" class="bg-slate-800 text-slate-200 text-xs rounded px-2 py-1 border border-slate-600 focus:outline-none">
+            <!-- Controles de Texto (Sempre visíveis quando PDF carregado para mostrar/ajustar fonte oficial) -->
+            <div id="text-props" class="flex items-center gap-1.5 border-r border-slate-700 pr-2">
+                <select id="font-family" class="bg-slate-800 text-slate-200 text-xs rounded px-2 py-1 border border-slate-600 focus:outline-none" title="Fonte Oficial / Selecionada">
                     <option value="Arial">Arial</option>
                     <option value="Helvetica">Helvetica</option>
                     <option value="Times New Roman">Times New Roman</option>
@@ -215,7 +221,7 @@
                     <option value="Georgia">Georgia</option>
                     <option value="Verdana">Verdana</option>
                 </select>
-                <input type="number" id="font-size" value="18" min="6" max="144" class="w-14 bg-slate-800 text-slate-200 text-xs rounded px-1.5 py-1 border border-slate-600 text-center" title="Tamanho da Fonte">
+                <input type="number" id="font-size" value="12" min="6" max="144" class="w-14 bg-slate-800 text-slate-200 text-xs rounded px-1.5 py-1 border border-slate-600 text-center" title="Tamanho da Fonte (pt)">
                 <button id="btn-bold" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-xs font-bold border border-slate-600" title="Negrito">B</button>
                 <button id="btn-italic" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-xs italic border border-slate-600" title="Itálico">I</button>
             </div>
@@ -278,6 +284,17 @@
             <!-- Canvas superior: Camada interativa Fabric.js para edições -->
             <div id="fabric-wrapper" class="absolute inset-0">
                 <canvas id="fabric-overlay-canvas"></canvas>
+            </div>
+            <!-- Tooltip flutuante do Detector de Fonte -->
+            <div id="font-inspector-tooltip" class="hidden fixed z-50 pointer-events-none bg-slate-900/95 border border-indigo-500/70 text-white text-xs px-3 py-2 rounded-lg shadow-xl backdrop-blur-sm">
+                <div class="font-semibold text-indigo-400 flex items-center gap-1.5 mb-0.5">
+                    <i class="fa-solid fa-font"></i> <span id="inspector-font-name">Arial</span>
+                </div>
+                <div class="text-slate-300 flex items-center gap-2">
+                    <span>Tamanho: <strong id="inspector-font-size" class="text-white">12pt</strong></span>
+                    <span class="inline-flex items-center gap-1">Cor: <span id="inspector-font-color" class="w-3 h-3 rounded-sm border border-slate-500 inline-block"></span></span>
+                </div>
+                <div class="text-[10px] text-slate-400 mt-1">Clique para aplicar ao editor</div>
             </div>
         </div>
 
@@ -342,6 +359,13 @@
             baseRenderScale: 2.0,      // Escala de alta resolução (DPI) para nitidez
             pageStates: {},            // Armazena o JSON do Fabric.js de cada página { 1: json, 2: json... }
             pageDimensions: {},        // Armazena dimensões originais (em pontos PDF) de cada página
+            pageTextItems: {},         // Armazena caixas delimitadoras, fontes e tamanhos extraídos de cada página
+            defaultTypography: {       // Tipografia oficial detectada automaticamente ao importar o PDF
+                fontFamily: 'Arial',
+                fontSize: 12,
+                isBold: false,
+                isItalic: false
+            },
             history: {},               // Pilha de Undo por página
             redoHistory: {},           // Pilha de Redo por página
             isRestoringState: false,   // Evita loop ao restaurar histórico
@@ -353,40 +377,38 @@
         const imageUploadInput = document.getElementById('image-upload');
         const emptyState = document.getElementById('empty-state');
         const canvasContainer = document.getElementById('canvas-container');
-        const baseCanvas = document.getElementById('pdf-base-canvas');
-        const baseCtx = baseCanvas.getContext('2d');
+        const pdfBaseCanvas = document.getElementById('pdf-base-canvas');
         const navControls = document.getElementById('nav-controls');
         const editorToolbar = document.getElementById('editor-toolbar');
         const historyControls = document.getElementById('history-controls');
         const exportPdfBtn = document.getElementById('export-pdf-btn');
-        const loadingOverlay = document.getElementById('loading-overlay');
-        const loadingText = document.getElementById('loading-text');
+        const textPropsPanel = document.getElementById('text-props');
+        const fontInspectorTooltip = document.getElementById('font-inspector-tooltip');
 
-        // Inicializa o Canvas Interativo do Fabric.js
+        // Controles de Propriedades
+        const fontFamilySelect = document.getElementById('font-family');
+        const fontSizeInput = document.getElementById('font-size');
+        const btnBold = document.getElementById('btn-bold');
+        const btnItalic = document.getElementById('btn-italic');
+        const strokeColorInput = document.getElementById('stroke-color');
+        const fillColorInput = document.getElementById('fill-color');
+        const transparentFillBtn = document.getElementById('transparent-fill-btn');
+        const strokeWidthInput = document.getElementById('stroke-width');
+
+        // Inicializa o Canvas Interativo Fabric.js
         const fabricCanvas = new fabric.Canvas('fabric-overlay-canvas', {
             preserveObjectStacking: true,
             selection: true
         });
 
-        // Personalização visual das alças de seleção do Fabric.js
-        fabric.Object.prototype.set({
-            transparentCorners: false,
-            cornerColor: '#4f46e5',
-            cornerStrokeColor: '#ffffff',
-            borderColor: '#4f46e5',
-            cornerSize: 10,
-            padding: 4,
-            cornerStyle: 'circle'
-        });
-
-        // ================= FUNÇÕES AUXILIARES DE UI =================
+        // ================= UTILITÁRIOS DE UI =================
         function showLoading(text = 'Processando...') {
-            loadingText.textContent = text;
-            loadingOverlay.classList.remove('hidden');
+            document.getElementById('loading-text').textContent = text;
+            document.getElementById('loading-overlay').classList.remove('hidden');
         }
 
         function hideLoading() {
-            loadingOverlay.classList.add('hidden');
+            document.getElementById('loading-overlay').classList.add('hidden');
         }
 
         let toastTimeout;
@@ -396,15 +418,17 @@
             const msgEl = document.getElementById('toast-msg');
 
             msgEl.textContent = msg;
-            icon.className = type === 'success' 
-                ? 'fa-solid fa-circle-check text-emerald-400' 
-                : type === 'error' 
-                ? 'fa-solid fa-circle-exclamation text-rose-400' 
+            icon.className = type === 'success'
+                ? 'fa-solid fa-circle-check text-emerald-400'
+                : type === 'error'
+                ? 'fa-solid fa-triangle-exclamation text-rose-400'
                 : 'fa-solid fa-circle-info text-indigo-400';
 
             toast.classList.remove('hidden');
             clearTimeout(toastTimeout);
-            toastTimeout = setTimeout(() => toast.classList.add('hidden'), 3500);
+            toastTimeout = setTimeout(() => {
+                toast.classList.add('hidden');
+            }, 4000);
         }
 
         // ================= CARREGAMENTO DO PDF =================
@@ -428,13 +452,13 @@
             if (file && file.type === 'application/pdf') {
                 await loadPDFFile(file);
             } else {
-                showToast('Por favor, selecione um arquivo PDF válido.', 'error');
+                showToast('Por favor, selecione um arquivo .PDF válido.', 'error');
             }
         });
 
         async function loadPDFFile(file) {
             try {
-                showLoading('Carregando páginas do PDF...');
+                showLoading('Carregando páginas e detectando tipografia do PDF...');
                 state.fileName = file.name.replace(/\.pdf$/i, '') + '_editado.pdf';
                 
                 const arrayBuffer = await file.arrayBuffer();
@@ -447,6 +471,7 @@
                 state.currentPage = 1;
                 state.pageStates = {};
                 state.pageDimensions = {};
+                state.pageTextItems = {};
                 state.history = {};
                 state.redoHistory = {};
 
@@ -460,8 +485,19 @@
 
                 document.getElementById('total-pages-num').textContent = state.totalPages;
 
+                // Lê e analisa todas as páginas para detectar automaticamente a fonte oficial e tamanho padrão
+                const detectedTypo = await detectDocumentDefaultTypography();
+
                 await renderPage(state.currentPage);
-                showToast(`PDF carregado com sucesso (${state.totalPages} página${state.totalPages > 1 ? 's' : ''})!`, 'success');
+
+                if (detectedTypo) {
+                    showToast(
+                        `PDF carregado! Fonte oficial: ${detectedTypo.fontFamily}, Tamanho padrão: ${detectedTypo.fontSize}pt`,
+                        'success'
+                    );
+                } else {
+                    showToast(`PDF carregado com sucesso (${state.totalPages} página${state.totalPages > 1 ? 's' : ''})!`, 'success');
+                }
             } catch (err) {
                 console.error(err);
                 showToast('Erro ao abrir o arquivo PDF. Verifique se não está protegido por senha.', 'error');
@@ -470,49 +506,111 @@
             }
         }
 
+        // ================= DETECÇÃO AUTOMÁTICA DA FONTE OFICIAL AO IMPORTAR =================
+        async function detectDocumentDefaultTypography() {
+            if (!state.pdfDoc) return null;
+
+            const fontFreq = {};
+            const sizeFreq = {};
+            const styleFreq = { bold: 0, normal: 0, italic: 0, upright: 0 };
+            let totalChars = 0;
+
+            for (let p = 1; p <= state.totalPages; p++) {
+                try {
+                    const page = await state.pdfDoc.getPage(p);
+                    const unscaledViewport = page.getViewport({ scale: 1.0 });
+                    await extractPageTextMetadata(page, p, unscaledViewport);
+
+                    const items = state.pageTextItems[p] || [];
+                    for (const item of items) {
+                        const charWeight = item.str.replace(/\s+/g, '').length;
+                        if (charWeight === 0) continue;
+
+                        totalChars += charWeight;
+                        fontFreq[item.fontFamily] = (fontFreq[item.fontFamily] || 0) + charWeight;
+                        sizeFreq[item.fontSize] = (sizeFreq[item.fontSize] || 0) + charWeight;
+
+                        if (item.isBold) styleFreq.bold += charWeight;
+                        else styleFreq.normal += charWeight;
+
+                        if (item.isItalic) styleFreq.italic += charWeight;
+                        else styleFreq.upright += charWeight;
+                    }
+                } catch (e) {
+                    console.warn(`Aviso ao analisar tipografia da página ${p}:`, e);
+                }
+            }
+
+            if (totalChars === 0) return null;
+
+            // Determina a fonte oficial predominante (maior contagem de caracteres no documento)
+            const officialFont = Object.entries(fontFreq).sort((a, b) => b[1] - a[1])[0][0];
+            // Determina o tamanho padrão predominante (em pt)
+            const officialSize = parseInt(Object.entries(sizeFreq).sort((a, b) => b[1] - a[1])[0][0], 10);
+            const officialBold = styleFreq.bold > styleFreq.normal;
+            const officialItalic = styleFreq.italic > styleFreq.upright;
+
+            state.defaultTypography = {
+                fontFamily: officialFont,
+                fontSize: officialSize,
+                isBold: officialBold,
+                isItalic: officialItalic
+            };
+
+            // Aplica automaticamente nos controles da barra de ferramentas para manter a originalidade
+            fontFamilySelect.value = officialFont;
+            fontSizeInput.value = officialSize;
+            btnBold.classList.toggle('bg-indigo-600', officialBold);
+            btnItalic.classList.toggle('bg-indigo-600', officialItalic);
+
+            return state.defaultTypography;
+        }
+
         // ================= RENDERIZAÇÃO DE PÁGINA =================
         async function renderPage(pageNum) {
             if (!state.pdfDoc) return;
 
             const page = await state.pdfDoc.getPage(pageNum);
-            
-            // Dimensões originais em pontos PDF (72 DPI)
             const unscaledViewport = page.getViewport({ scale: 1.0 });
+
+            // Salva as dimensões reais do PDF em pontos (72 DPI)
             state.pageDimensions[pageNum] = {
                 width: unscaledViewport.width,
                 height: unscaledViewport.height
             };
 
-            // Renderiza o canvas base em alta resolução (2x) para ficar extremamente nítido
-            const highResViewport = page.getViewport({ scale: state.baseRenderScale });
-            baseCanvas.width = highResViewport.width;
-            baseCanvas.height = highResViewport.height;
+            // Garante extração dos metadados de texto da página
+            if (!state.pageTextItems[pageNum]) {
+                await extractPageTextMetadata(page, pageNum, unscaledViewport);
+            }
 
-            // Ajusta o tamanho visual CSS baseado no zoom atual
+            // Calcula dimensões visuais na tela com base no zoom atual
             const displayWidth = unscaledViewport.width * state.scale;
             const displayHeight = unscaledViewport.height * state.scale;
 
-            baseCanvas.style.width = `${displayWidth}px`;
-            baseCanvas.style.height = `${displayHeight}px`;
+            // Renderiza o PDF base em alta resolução para máxima nitidez
+            const renderViewport = page.getViewport({ scale: state.scale * state.baseRenderScale });
+            pdfBaseCanvas.width = renderViewport.width;
+            pdfBaseCanvas.height = renderViewport.height;
+            pdfBaseCanvas.style.width = `${displayWidth}px`;
+            pdfBaseCanvas.style.height = `${displayHeight}px`;
+
+            const ctx = pdfBaseCanvas.getContext('2d');
+            await page.render({
+                canvasContext: ctx,
+                viewport: renderViewport
+            }).promise;
+
+            // Ajusta o tamanho do Container e do Fabric.js Overlay
             canvasContainer.style.width = `${displayWidth}px`;
             canvasContainer.style.height = `${displayHeight}px`;
 
-            await page.render({
-                canvasContext: baseCtx,
-                viewport: highResViewport
-            }).promise;
-
-            // Configura o Fabric.js para usar o sistema de coordenadas natural (1:1 com pontos do PDF)
-            // e aplica zoom visual do Fabric para acompanhar a escala da tela
-            fabricCanvas.setDimensions({
-                width: displayWidth,
-                height: displayHeight
-            });
-            fabricCanvas.setZoom(state.scale);
-
-            // Restaura os objetos editados desta página se já existirem
             state.isRestoringState = true;
             fabricCanvas.clear();
+            fabricCanvas.setDimensions({ width: displayWidth, height: displayHeight });
+            fabricCanvas.setZoom(state.scale);
+
+            // Restaura objetos editados anteriormente nesta página, se existirem
             if (state.pageStates[pageNum]) {
                 await new Promise((resolve) => {
                     fabricCanvas.loadFromJSON(state.pageStates[pageNum], () => {
@@ -521,23 +619,149 @@
                     });
                 });
             } else {
-                // Inicializa histórico vazio para esta página
-                state.history[pageNum] = [JSON.stringify(fabricCanvas.toJSON())];
-                state.redoHistory[pageNum] = [];
+                saveHistoryState();
             }
             state.isRestoringState = false;
 
             // Atualiza indicadores de navegação
             document.getElementById('current-page-num').textContent = pageNum;
+            document.getElementById('zoom-level').textContent = `${Math.round(state.scale * 100)}%`;
             document.getElementById('prev-page').disabled = pageNum <= 1;
             document.getElementById('next-page').disabled = pageNum >= state.totalPages;
-            document.getElementById('zoom-level').textContent = `${Math.round(state.scale * 100)}%`;
         }
 
-        // Salva o estado atual da página antes de trocar ou exportar
+        // ================= EXTRAÇÃO DE METADADOS DE TEXTO ORIGINAL DO PDF =================
+        async function extractPageTextMetadata(page, pageNum, viewport) {
+            try {
+                const textContent = await page.getTextContent();
+                const styles = textContent.styles || {};
+                const items = [];
+
+                for (const item of textContent.items) {
+                    if (!item.str || !item.str.trim()) continue;
+
+                    // Converte a matriz de transformação do texto para coordenadas da página (72 DPI)
+                    const tx = pdfjsLib.Util.transform(viewport.transform, item.transform);
+                    const fontSize = Math.hypot(tx[2], tx[3]) || Math.hypot(tx[0], tx[1]) || 12;
+                    const width = item.width || (item.str.length * fontSize * 0.5);
+                    const height = item.height || fontSize;
+
+                    // Tenta obter o nome real da fonte via styles ou commonObjs do PDF.js
+                    const styleObj = styles[item.fontName] || {};
+                    let loadedFontName = '';
+                    try {
+                        if (page.commonObjs && page.commonObjs.has(item.fontName)) {
+                            const fontObj = page.commonObjs.get(item.fontName);
+                            loadedFontName = fontObj?.name || fontObj?.fallbackName || '';
+                        }
+                    } catch (_) {}
+
+                    const rawName = (loadedFontName || item.fontName || '').replace(/^[A-Z]{6}\+/, '');
+                    const mappedFont = mapPdfFontToStandard(rawName, styleObj.fontFamily);
+                    const isBold = /bold|black|heavy|semibold|demibold|700|800|900/i.test(rawName);
+                    const isItalic = /italic|oblique|slanted/i.test(rawName);
+
+                    items.push({
+                        str: item.str,
+                        x: tx[4],
+                        y: tx[5] - height,
+                        width: Math.max(width, 10),
+                        height: Math.max(height, 8),
+                        fontSize: Math.max(6, Math.round(fontSize)),
+                        fontFamily: mappedFont,
+                        rawFontName: rawName,
+                        isBold,
+                        isItalic
+                    });
+                }
+
+                state.pageTextItems[pageNum] = items;
+            } catch (err) {
+                console.warn('Não foi possível extrair metadados de texto:', err);
+                state.pageTextItems[pageNum] = [];
+            }
+        }
+
+        // Mapeia os nomes internos de fontes do PDF para as opções disponíveis no editor
+        function mapPdfFontToStandard(rawName, fallbackFamily = '') {
+            const name = `${rawName} ${fallbackFamily}`.toLowerCase();
+            if (name.includes('times') || name.includes('serif') && !name.includes('sans') || name.includes('garamond') || name.includes('cambria')) {
+                return 'Times New Roman';
+            }
+            if (name.includes('georgia') || name.includes('palatino') || name.includes('book')) {
+                return 'Georgia';
+            }
+            if (name.includes('courier') || name.includes('mono') || name.includes('consolas') || name.includes('lucida console')) {
+                return 'Courier New';
+            }
+            if (name.includes('verdana') || name.includes('tahoma') || name.includes('trebuchet') || name.includes('segoe')) {
+                return 'Verdana';
+            }
+            if (name.includes('helvetica') || name.includes('calibri') || name.includes('roboto') || name.includes('inter')) {
+                return 'Helvetica';
+            }
+            return 'Arial';
+        }
+
+        // Amostra a cor predominante (mais escura/contrastante) do texto no canvas base
+        function sampleTextColorAt(pdfX, pdfY, width, height) {
+            try {
+                const ctx = pdfBaseCanvas.getContext('2d');
+                const scaleFactor = state.scale * state.baseRenderScale;
+                const startX = Math.max(0, Math.floor(pdfX * scaleFactor));
+                const startY = Math.max(0, Math.floor(pdfY * scaleFactor));
+                const sampleW = Math.min(pdfBaseCanvas.width - startX, Math.max(4, Math.ceil(width * scaleFactor)));
+                const sampleH = Math.min(pdfBaseCanvas.height - startY, Math.max(4, Math.ceil(height * scaleFactor)));
+
+                if (sampleW <= 0 || sampleH <= 0) return '#000000';
+
+                const imgData = ctx.getImageData(startX, startY, sampleW, sampleH).data;
+                let darkestColor = { r: 0, g: 0, b: 0, luma: 255 };
+
+                for (let i = 0; i < imgData.length; i += 16) {
+                    const r = imgData[i];
+                    const g = imgData[i + 1];
+                    const b = imgData[i + 2];
+                    const a = imgData[i + 3];
+                    if (a < 128) continue;
+
+                    const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+                    if (luma < darkestColor.luma) {
+                        darkestColor = { r, g, b, luma };
+                    }
+                }
+
+                if (darkestColor.luma > 235) return '#000000';
+
+                const toHex = (n) => n.toString(16).padStart(2, '0');
+                return `#${toHex(darkestColor.r)}${toHex(darkestColor.g)}${toHex(darkestColor.b)}`;
+            } catch (e) {
+                return '#000000';
+            }
+        }
+
+        // Encontra o item de texto original sob o ponteiro
+        function findTextItemAtPoint(pointer) {
+            const items = state.pageTextItems[state.currentPage] || [];
+            const margin = 4;
+            for (let i = items.length - 1; i >= 0; i--) {
+                const item = items[i];
+                if (
+                    pointer.x >= item.x - margin &&
+                    pointer.x <= item.x + item.width + margin &&
+                    pointer.y >= item.y - margin &&
+                    pointer.y <= item.y + item.height + margin
+                ) {
+                    return item;
+                }
+            }
+            return null;
+        }
+
+        // Salva o estado atual da página antes de trocar ou aplicar zoom
         function saveCurrentPageState() {
             if (!state.pdfDoc) return;
-            state.pageStates[state.currentPage] = fabricCanvas.toJSON();
+            state.pageStates[state.currentPage] = fabricCanvas.toJSON(['isTableCell', 'selectable']);
         }
 
         // ================= NAVEGAÇÃO E ZOOM =================
@@ -558,9 +782,9 @@
         });
 
         document.getElementById('zoom-in').addEventListener('click', async () => {
-            if (state.scale < 3.0) {
+            if (state.scale < 2.5) {
                 saveCurrentPageState();
-                state.scale = Math.min(3.0, +(state.scale + 0.2).toFixed(2));
+                state.scale = Math.min(2.5, +(state.scale + 0.25).toFixed(2));
                 await renderPage(state.currentPage);
             }
         });
@@ -568,39 +792,40 @@
         document.getElementById('zoom-out').addEventListener('click', async () => {
             if (state.scale > 0.5) {
                 saveCurrentPageState();
-                state.scale = Math.max(0.5, +(state.scale - 0.2).toFixed(2));
+                state.scale = Math.max(0.5, +(state.scale - 0.25).toFixed(2));
                 await renderPage(state.currentPage);
             }
         });
 
         // ================= SISTEMA DE HISTÓRICO (UNDO / REDO) =================
-        function recordHistory() {
+        function saveHistoryState() {
             if (state.isRestoringState || !state.pdfDoc) return;
-            const p = state.currentPage;
-            if (!state.history[p]) state.history[p] = [];
-            
-            const currentJson = JSON.stringify(fabricCanvas.toJSON());
-            const lastJson = state.history[p][state.history[p].length - 1];
-            
-            if (currentJson !== lastJson) {
-                state.history[p].push(currentJson);
-                if (state.history[p].length > 30) state.history[p].shift();
-                state.redoHistory[p] = [];
-                saveCurrentPageState();
+            const page = state.currentPage;
+            if (!state.history[page]) state.history[page] = [];
+            if (!state.redoHistory[page]) state.redoHistory[page] = [];
+
+            const json = JSON.stringify(fabricCanvas.toJSON(['isTableCell']));
+            const stack = state.history[page];
+            if (stack.length === 0 || stack[stack.length - 1] !== json) {
+                stack.push(json);
+                if (stack.length > 30) stack.shift();
+                state.redoHistory[page] = [];
             }
+            saveCurrentPageState();
         }
 
-        fabricCanvas.on('object:added', recordHistory);
-        fabricCanvas.on('object:modified', recordHistory);
-        fabricCanvas.on('object:removed', recordHistory);
+        fabricCanvas.on('object:added', saveHistoryState);
+        fabricCanvas.on('object:modified', saveHistoryState);
+        fabricCanvas.on('object:removed', saveHistoryState);
 
         document.getElementById('undo-btn').addEventListener('click', () => {
-            const p = state.currentPage;
-            if (state.history[p] && state.history[p].length > 1) {
+            const page = state.currentPage;
+            const stack = state.history[page];
+            if (stack && stack.length > 1) {
                 state.isRestoringState = true;
-                const current = state.history[p].pop();
-                state.redoHistory[p].push(current);
-                const previous = state.history[p][state.history[p].length - 1];
+                const current = stack.pop();
+                state.redoHistory[page].push(current);
+                const previous = stack[stack.length - 1];
                 fabricCanvas.loadFromJSON(previous, () => {
                     fabricCanvas.renderAll();
                     saveCurrentPageState();
@@ -610,11 +835,12 @@
         });
 
         document.getElementById('redo-btn').addEventListener('click', () => {
-            const p = state.currentPage;
-            if (state.redoHistory[p] && state.redoHistory[p].length > 0) {
+            const page = state.currentPage;
+            const redoStack = state.redoHistory[page];
+            if (redoStack && redoStack.length > 0) {
                 state.isRestoringState = true;
-                const next = state.redoHistory[p].pop();
-                state.history[p].push(next);
+                const next = redoStack.pop();
+                state.history[page].push(next);
                 fabricCanvas.loadFromJSON(next, () => {
                     fabricCanvas.renderAll();
                     saveCurrentPageState();
@@ -623,101 +849,175 @@
             }
         });
 
-        // ================= FERRAMENTAS DE EDIÇÃO =================
+        // ================= GERENCIAMENTO DE FERRAMENTAS =================
+        const toolButtons = document.querySelectorAll('.tool-btn[data-tool]');
+        const shapesDropdown = document.getElementById('shapes-dropdown');
+
         function setActiveTool(toolName) {
             state.activeTool = toolName;
-            fabricCanvas.isDrawingMode = (toolName === 'draw');
-
-            // Atualiza visual dos botões da barra
-            document.querySelectorAll('.tool-btn').forEach(btn => {
+            toolButtons.forEach(btn => {
                 if (btn.dataset.tool === toolName) {
-                    btn.classList.remove('bg-slate-700/70', 'text-slate-200');
                     btn.classList.add('bg-indigo-600', 'text-white');
+                    btn.classList.remove('bg-slate-700/70', 'text-slate-200');
                 } else {
-                    btn.classList.add('bg-slate-700/70', 'text-slate-200');
                     btn.classList.remove('bg-indigo-600', 'text-white');
+                    btn.classList.add('bg-slate-700/70', 'text-slate-200');
                 }
             });
 
+            // Configura modo de desenho livre vs seleção
             if (toolName === 'draw') {
-                fabricCanvas.freeDrawingBrush.color = document.getElementById('stroke-color').value;
-                fabricCanvas.freeDrawingBrush.width = parseInt(document.getElementById('stroke-width').value, 10) || 2;
-                showToast('Modo Desenho/Assinatura ativado. Desenhe livremente na página.');
+                fabricCanvas.isDrawingMode = true;
+                fabricCanvas.freeDrawingBrush.color = strokeColorInput.value;
+                fabricCanvas.freeDrawingBrush.width = parseInt(strokeWidthInput.value, 10) || 2;
+            } else {
+                fabricCanvas.isDrawingMode = false;
+            }
+
+            // Ajusta cursor e visibilidade do tooltip do detector de fonte
+            if (toolName === 'eyedropper') {
+                fabricCanvas.defaultCursor = 'crosshair';
+                fabricCanvas.selection = false;
+                showToast('Passe o mouse e clique sobre qualquer texto do PDF para copiar sua fonte e tamanho.', 'info');
+            } else {
+                fabricCanvas.defaultCursor = toolName === 'select' ? 'default' : 'crosshair';
+                fabricCanvas.selection = toolName === 'select';
+                fontInspectorTooltip.classList.add('hidden');
             }
         }
 
-        // Cliques nos botões de ferramentas
-        document.querySelectorAll('.tool-btn[data-tool]').forEach(btn => {
+        toolButtons.forEach(btn => {
             btn.addEventListener('click', () => {
-                const tool = btn.dataset.tool;
-                setActiveTool(tool);
-
-                if (tool === 'text') {
-                    addEditableText();
-                    setActiveTool('select');
-                } else if (tool === 'whiteout') {
-                    addWhiteoutBox();
-                    setActiveTool('select');
-                }
+                shapesDropdown.classList.add('hidden');
+                setActiveTool(btn.dataset.tool);
             });
         });
 
-        // 1. Adicionar Texto Editável
-        function addEditableText() {
-            const dim = state.pageDimensions[state.currentPage];
-            const textObj = new fabric.IText('Clique duas vezes para editar', {
-                left: dim.width / 2 - 110,
-                top: dim.height / 2 - 20,
-                fontFamily: document.getElementById('font-family').value,
-                fontSize: parseInt(document.getElementById('font-size').value, 10) || 18,
-                fill: document.getElementById('stroke-color').value,
-                backgroundColor: '',
-                editable: true
-            });
-            fabricCanvas.add(textObj);
-            fabricCanvas.setActiveObject(textObj);
-            textObj.enterEditing();
-            textObj.selectAll();
-        }
+        // Clique no canvas para inserir Texto ou Tarja Apagadora ou Detectar Fonte
+        fabricCanvas.on('mouse:down', (options) => {
+            if (!state.pdfDoc) return;
+            const pointer = fabricCanvas.getPointer(options.e);
 
-        // 2. Adicionar Tarja / Apagador (Para cobrir texto original do PDF)
-        function addWhiteoutBox() {
-            const dim = state.pageDimensions[state.currentPage];
-            const fillColor = document.getElementById('fill-color').value;
-            const box = new fabric.Rect({
-                left: dim.width / 2 - 90,
-                top: dim.height / 2 - 15,
-                width: 180,
-                height: 30,
-                fill: fillColor,
-                stroke: '#cbd5e1',
-                strokeWidth: 0.5,
-                strokeDashArray: [3, 3] // Borda pontilhada sutil na edição para facilitar visualização
-            });
-            // Remove borda pontilhada antes de exportar
-            box.set('isWhiteout', true);
-            fabricCanvas.add(box);
-            fabricCanvas.setActiveObject(box);
-            showToast('Posicione a tarja sobre o texto que deseja cobrir e adicione um novo texto por cima.');
-        }
+            // Modo Detector de Fonte (Conta-gotas tipográfico)
+            if (state.activeTool === 'eyedropper') {
+                const hitItem = findTextItemAtPoint(pointer);
+                if (hitItem) {
+                    const detectedColor = sampleTextColorAt(hitItem.x, hitItem.y, hitItem.width, hitItem.height);
+                    
+                    fontFamilySelect.value = hitItem.fontFamily;
+                    fontSizeInput.value = hitItem.fontSize;
+                    strokeColorInput.value = detectedColor;
 
-        // 3. Inserir Imagem (PNG/JPG/WebP)
+                    btnBold.classList.toggle('bg-indigo-600', hitItem.isBold);
+                    btnItalic.classList.toggle('bg-indigo-600', hitItem.isItalic);
+
+                    fontInspectorTooltip.classList.add('hidden');
+                    showToast(
+                        `Fonte detectada: ${hitItem.fontFamily}, ${hitItem.fontSize}pt${hitItem.isBold ? ' (Negrito)' : ''}`,
+                        'success'
+                    );
+                    setActiveTool('text');
+                } else {
+                    showToast('Nenhum texto original do PDF encontrado neste ponto. Clique diretamente sobre uma palavra.', 'info');
+                }
+                return;
+            }
+
+            if (options.target) return;
+
+            if (state.activeTool === 'text') {
+                const hitItem = findTextItemAtPoint(pointer);
+                // Prioriza a fonte e o tamanho detectados no local ou a tipografia oficial do PDF
+                const initialFont = hitItem ? hitItem.fontFamily : (fontFamilySelect.value || state.defaultTypography.fontFamily);
+                const initialSize = hitItem ? hitItem.fontSize : (parseInt(fontSizeInput.value, 10) || state.defaultTypography.fontSize);
+                const initialBold = hitItem ? hitItem.isBold : btnBold.classList.contains('bg-indigo-600');
+                const initialItalic = hitItem ? hitItem.isItalic : btnItalic.classList.contains('bg-indigo-600');
+                const initialColor = hitItem ? sampleTextColorAt(hitItem.x, hitItem.y, hitItem.width, hitItem.height) : strokeColorInput.value;
+
+                if (hitItem) {
+                    fontFamilySelect.value = initialFont;
+                    fontSizeInput.value = initialSize;
+                    strokeColorInput.value = initialColor;
+                    btnBold.classList.toggle('bg-indigo-600', initialBold);
+                    btnItalic.classList.toggle('bg-indigo-600', initialItalic);
+                }
+
+                const textObj = new fabric.IText('Digite seu texto aqui', {
+                    left: pointer.x,
+                    top: pointer.y,
+                    fontFamily: initialFont,
+                    fontSize: initialSize,
+                    fontWeight: initialBold ? 'bold' : 'normal',
+                    fontStyle: initialItalic ? 'italic' : 'normal',
+                    fill: initialColor,
+                    padding: 4
+                });
+                fabricCanvas.add(textObj);
+                fabricCanvas.setActiveObject(textObj);
+                textObj.enterEditing();
+                textObj.selectAll();
+                setActiveTool('select');
+            } else if (state.activeTool === 'whiteout') {
+                const rect = new fabric.Rect({
+                    left: pointer.x,
+                    top: pointer.y,
+                    width: 140,
+                    height: 28,
+                    fill: fillColorInput.value || '#ffffff',
+                    stroke: 'transparent',
+                    strokeWidth: 0
+                });
+                fabricCanvas.add(rect);
+                fabricCanvas.setActiveObject(rect);
+                setActiveTool('select');
+                showToast('Arraste e redimensione a tarja sobre o texto que deseja cobrir.', 'info');
+            }
+        });
+
+        // Tooltip flutuante em tempo real ao passar o mouse com a ferramenta Detectar Fonte
+        fabricCanvas.on('mouse:move', (options) => {
+            if (state.activeTool !== 'eyedropper' || !state.pdfDoc) {
+                fontInspectorTooltip.classList.add('hidden');
+                return;
+            }
+
+            const pointer = fabricCanvas.getPointer(options.e);
+            const hitItem = findTextItemAtPoint(pointer);
+
+            if (hitItem) {
+                const detectedColor = sampleTextColorAt(hitItem.x, hitItem.y, hitItem.width, hitItem.height);
+                document.getElementById('inspector-font-name').textContent =
+                    `${hitItem.fontFamily}${hitItem.isBold ? ' Bold' : ''}${hitItem.isItalic ? ' Italic' : ''}`;
+                document.getElementById('inspector-font-size').textContent = `${hitItem.fontSize}pt`;
+                document.getElementById('inspector-font-color').style.backgroundColor = detectedColor;
+
+                const clientX = options.e.clientX || (options.e.touches && options.e.touches[0].clientX) || 0;
+                const clientY = options.e.clientY || (options.e.touches && options.e.touches[0].clientY) || 0;
+
+                fontInspectorTooltip.style.left = `${clientX + 14}px`;
+                fontInspectorTooltip.style.top = `${clientY + 14}px`;
+                fontInspectorTooltip.classList.remove('hidden');
+            } else {
+                fontInspectorTooltip.classList.add('hidden');
+            }
+        });
+
+        // ================= INSERÇÃO DE IMAGENS =================
         imageUploadInput.addEventListener('change', (e) => {
             const file = e.target.files[0];
-            if (!file) return;
+            if (!file || !state.pdfDoc) return;
 
             const reader = new FileReader();
             reader.onload = (event) => {
                 fabric.Image.fromURL(event.target.result, (img) => {
-                    const dim = state.pageDimensions[state.currentPage];
-                    // Redimensiona proporcionalmente se a imagem for maior que metade da página
-                    const maxW = dim.width * 0.5;
-                    if (img.width > maxW) {
-                        img.scaleToWidth(maxW);
+                    const maxDim = 250;
+                    if (img.width > maxDim || img.height > maxDim) {
+                        const scale = maxDim / Math.max(img.width, img.height);
+                        img.scale(scale);
                     }
                     img.set({
-                        left: (dim.width - img.getScaledWidth()) / 2,
-                        top: (dim.height - img.getScaledHeight()) / 2
+                        left: 80,
+                        top: 80
                     });
                     fabricCanvas.add(img);
                     fabricCanvas.setActiveObject(img);
@@ -726,96 +1026,83 @@
                 });
             };
             reader.readAsDataURL(file);
-            e.target.value = ''; // Limpa input para permitir reenviar a mesma imagem
+            e.target.value = '';
         });
 
-        // 4. Dropdown de Formas e Quadros
+        // ================= FORMAS E QUADROS =================
         const shapesMenuBtn = document.getElementById('shapes-menu-btn');
-        const shapesDropdown = document.getElementById('shapes-dropdown');
-
         shapesMenuBtn.addEventListener('click', (e) => {
             e.stopPropagation();
             shapesDropdown.classList.toggle('hidden');
         });
-
-        document.addEventListener('click', () => {
-            shapesDropdown.classList.add('hidden');
-        });
+        document.addEventListener('click', () => shapesDropdown.classList.add('hidden'));
 
         document.querySelectorAll('.shape-option').forEach(btn => {
             btn.addEventListener('click', () => {
+                if (!state.pdfDoc) return;
                 const shapeType = btn.dataset.shape;
-                addShape(shapeType);
-                shapesDropdown.classList.add('hidden');
-                setActiveTool('select');
+                const stroke = strokeColorInput.value;
+                const strokeWidth = parseInt(strokeWidthInput.value, 10) || 2;
+                let obj;
+
+                if (shapeType === 'rect') {
+                    obj = new fabric.Rect({
+                        left: 100,
+                        top: 100,
+                        width: 160,
+                        height: 90,
+                        fill: 'transparent',
+                        stroke: stroke,
+                        strokeWidth: strokeWidth
+                    });
+                } else if (shapeType === 'circle') {
+                    obj = new fabric.Circle({
+                        left: 120,
+                        top: 120,
+                        radius: 50,
+                        fill: 'transparent',
+                        stroke: stroke,
+                        strokeWidth: strokeWidth
+                    });
+                } else if (shapeType === 'line') {
+                    obj = new fabric.Line([100, 150, 280, 150], {
+                        stroke: stroke,
+                        strokeWidth: strokeWidth
+                    });
+                } else if (shapeType === 'arrow') {
+                    const line = new fabric.Line([0, 10, 140, 10], {
+                        stroke: stroke,
+                        strokeWidth: strokeWidth,
+                        originY: 'center'
+                    });
+                    const head = new fabric.Triangle({
+                        width: 14,
+                        height: 16,
+                        fill: stroke,
+                        left: 145,
+                        top: 10,
+                        angle: 90,
+                        originX: 'center',
+                        originY: 'center'
+                    });
+                    obj = new fabric.Group([line, head], {
+                        left: 100,
+                        top: 140
+                    });
+                }
+
+                if (obj) {
+                    fabricCanvas.add(obj);
+                    fabricCanvas.setActiveObject(obj);
+                    setActiveTool('select');
+                }
             });
         });
 
-        function addShape(type) {
-            const dim = state.pageDimensions[state.currentPage];
-            const stroke = document.getElementById('stroke-color').value;
-            const strokeWidth = parseInt(document.getElementById('stroke-width').value, 10) || 2;
-            const centerX = dim.width / 2;
-            const centerY = dim.height / 2;
-            let obj;
-
-            if (type === 'rect') {
-                obj = new fabric.Rect({
-                    left: centerX - 75,
-                    top: centerY - 50,
-                    width: 150,
-                    height: 100,
-                    fill: 'transparent',
-                    stroke: stroke,
-                    strokeWidth: strokeWidth
-                });
-            } else if (type === 'circle') {
-                obj = new fabric.Circle({
-                    left: centerX - 50,
-                    top: centerY - 50,
-                    radius: 50,
-                    fill: 'transparent',
-                    stroke: stroke,
-                    strokeWidth: strokeWidth
-                });
-            } else if (type === 'line') {
-                obj = new fabric.Line([centerX - 80, centerY, centerX + 80, centerY], {
-                    stroke: stroke,
-                    strokeWidth: strokeWidth
-                });
-            } else if (type === 'arrow') {
-                // Cria uma seta combinando linha e triângulo
-                const line = new fabric.Line([0, 10, 120, 10], {
-                    stroke: stroke,
-                    strokeWidth: strokeWidth,
-                    originY: 'center'
-                });
-                const head = new fabric.Triangle({
-                    width: 14 + strokeWidth,
-                    height: 14 + strokeWidth,
-                    fill: stroke,
-                    left: 120,
-                    top: 10,
-                    angle: 90,
-                    originX: 'center',
-                    originY: 'center'
-                });
-                obj = new fabric.Group([line, head], {
-                    left: centerX - 60,
-                    top: centerY - 10
-                });
-            }
-
-            if (obj) {
-                fabricCanvas.add(obj);
-                fabricCanvas.setActiveObject(obj);
-            }
-        }
-
-        // 5. Gerador de Tabelas Editáveis
+        // ================= CRIAÇÃO DE TABELAS EDITÁVEIS =================
         const tableModal = document.getElementById('table-modal');
         document.getElementById('open-table-modal-btn').addEventListener('click', () => {
-            tableModal.classList.remove('hidden');
+            if (state.pdfDoc) tableModal.classList.remove('hidden');
         });
         document.getElementById('close-table-modal').addEventListener('click', () => tableModal.classList.add('hidden'));
         document.getElementById('cancel-table-btn').addEventListener('click', () => tableModal.classList.add('hidden'));
@@ -825,16 +1112,16 @@
             const cols = Math.min(12, Math.max(1, parseInt(document.getElementById('table-cols').value, 10) || 3));
             createEditableTable(rows, cols);
             tableModal.classList.add('hidden');
-            setActiveTool('select');
         });
 
         function createEditableTable(rows, cols) {
-            const dim = state.pageDimensions[state.currentPage];
-            const cellW = Math.min(110, (dim.width * 0.8) / cols);
+            const startX = 60;
+            const startY = 80;
+            const cellW = 100;
             const cellH = 32;
-            const startX = (dim.width - (cols * cellW)) / 2;
-            const startY = (dim.height - (rows * cellH)) / 2;
-            const strokeColor = document.getElementById('stroke-color').value;
+            const borderColor = strokeColorInput.value || '#000000';
+            const tableFont = fontFamilySelect.value || state.defaultTypography.fontFamily;
+            const tableFontSize = Math.min(14, parseInt(fontSizeInput.value, 10) || state.defaultTypography.fontSize);
 
             state.isRestoringState = true;
             for (let r = 0; r < rows; r++) {
@@ -842,23 +1129,21 @@
                     const left = startX + c * cellW;
                     const top = startY + r * cellH;
 
-                    // Fundo e borda da célula
                     const cellRect = new fabric.Rect({
-                        left: left,
-                        top: top,
+                        left,
+                        top,
                         width: cellW,
                         height: cellH,
                         fill: r === 0 ? '#f1f5f9' : '#ffffff',
-                        stroke: strokeColor,
+                        stroke: borderColor,
                         strokeWidth: 1
                     });
 
-                    // Texto editável dentro da célula
                     const cellText = new fabric.IText(r === 0 ? `Coluna ${c + 1}` : 'Texto', {
                         left: left + 6,
                         top: top + 8,
-                        fontSize: 12,
-                        fontFamily: 'Arial',
+                        fontSize: tableFontSize,
+                        fontFamily: tableFont,
                         fontWeight: r === 0 ? 'bold' : 'normal',
                         fill: '#0f172a'
                     });
@@ -868,44 +1153,34 @@
                 }
             }
             state.isRestoringState = false;
-            recordHistory();
-            fabricCanvas.renderAll();
-            showToast(`Tabela ${rows}x${cols} criada! Dê duplo clique nas células para editar os textos.`, 'success');
+            saveHistoryState();
+            setActiveTool('select');
+            showToast('Tabela criada! Dê um duplo clique nos textos para editar cada célula.', 'success');
         }
 
         // ================= PAINEL DE PROPRIEDADES CONTEXTUAIS =================
-        const textProps = document.getElementById('text-props');
-        const fontFamilySelect = document.getElementById('font-family');
-        const fontSizeInput = document.getElementById('font-size');
-        const btnBold = document.getElementById('btn-bold');
-        const btnItalic = document.getElementById('btn-italic');
-        const strokeColorInput = document.getElementById('stroke-color');
-        const fillColorInput = document.getElementById('fill-color');
-        const strokeWidthInput = document.getElementById('stroke-width');
-
         function updatePropertiesUI() {
             const activeObj = fabricCanvas.getActiveObject();
             if (!activeObj) {
-                textProps.classList.add('hidden');
-                textProps.classList.remove('flex');
+                // Mantém o painel de tipografia visível mostrando a fonte oficial/padrão do PDF
+                textPropsPanel.classList.remove('hidden');
+                textPropsPanel.classList.add('flex');
                 return;
             }
 
             if (activeObj.type === 'i-text' || activeObj.type === 'text') {
-                textProps.classList.remove('hidden');
-                textProps.classList.add('flex');
-                fontFamilySelect.value = activeObj.fontFamily || 'Arial';
-                fontSizeInput.value = activeObj.fontSize || 18;
+                textPropsPanel.classList.remove('hidden');
+                textPropsPanel.classList.add('flex');
+                fontFamilySelect.value = activeObj.fontFamily || state.defaultTypography.fontFamily;
+                fontSizeInput.value = activeObj.fontSize || state.defaultTypography.fontSize;
                 strokeColorInput.value = activeObj.fill || '#000000';
                 btnBold.classList.toggle('bg-indigo-600', activeObj.fontWeight === 'bold');
                 btnItalic.classList.toggle('bg-indigo-600', activeObj.fontStyle === 'italic');
             } else {
-                textProps.classList.add('hidden');
-                textProps.classList.remove('flex');
-                if (activeObj.stroke && typeof activeObj.stroke === 'string') {
+                if (activeObj.stroke && activeObj.stroke !== 'transparent') {
                     strokeColorInput.value = activeObj.stroke;
                 }
-                if (activeObj.fill && typeof activeObj.fill === 'string' && activeObj.fill !== 'transparent') {
+                if (activeObj.fill && activeObj.fill !== 'transparent') {
                     fillColorInput.value = activeObj.fill;
                 }
                 if (activeObj.strokeWidth !== undefined) {
@@ -918,144 +1193,124 @@
         fabricCanvas.on('selection:updated', updatePropertiesUI);
         fabricCanvas.on('selection:cleared', updatePropertiesUI);
 
-        // Alterar Cor Principal (Texto ou Contorno)
-        strokeColorInput.addEventListener('input', (e) => {
-            const color = e.target.value;
-            if (fabricCanvas.isDrawingMode) {
-                fabricCanvas.freeDrawingBrush.color = color;
-            }
-            const activeObj = fabricCanvas.getActiveObject();
-            if (!activeObj) return;
-
-            if (activeObj.type === 'i-text' || activeObj.type === 'text') {
-                activeObj.set('fill', color);
-            } else if (activeObj.type === 'group') {
-                activeObj.getObjects().forEach(o => {
-                    if (o.stroke) o.set('stroke', color);
-                    if (o.fill && o.fill !== 'transparent') o.set('fill', color);
-                });
-            } else {
-                activeObj.set('stroke', color);
-            }
-            fabricCanvas.renderAll();
-            recordHistory();
-        });
-
-        // Alterar Cor de Preenchimento / Fundo
-        fillColorInput.addEventListener('input', (e) => {
-            const color = e.target.value;
-            const activeObj = fabricCanvas.getActiveObject();
-            if (!activeObj) return;
-
-            if (activeObj.type === 'i-text' || activeObj.type === 'text') {
-                activeObj.set('backgroundColor', color);
-            } else {
-                activeObj.set('fill', color);
-            }
-            fabricCanvas.renderAll();
-            recordHistory();
-        });
-
-        // Botão Sem Fundo (Transparente)
-        document.getElementById('transparent-fill-btn').addEventListener('click', () => {
-            const activeObj = fabricCanvas.getActiveObject();
-            if (!activeObj) return;
-            if (activeObj.type === 'i-text' || activeObj.type === 'text') {
-                activeObj.set('backgroundColor', '');
-            } else {
-                activeObj.set('fill', 'transparent');
-            }
-            fabricCanvas.renderAll();
-            recordHistory();
-        });
-
-        // Alterar Espessura
-        strokeWidthInput.addEventListener('input', (e) => {
-            const width = parseInt(e.target.value, 10) || 0;
-            if (fabricCanvas.isDrawingMode) {
-                fabricCanvas.freeDrawingBrush.width = Math.max(1, width);
-            }
-            const activeObj = fabricCanvas.getActiveObject();
-            if (activeObj && activeObj.type !== 'i-text') {
-                activeObj.set('strokeWidth', width);
+        // Alterações de Propriedades em Tempo Real
+        fontFamilySelect.addEventListener('change', () => {
+            const obj = fabricCanvas.getActiveObject();
+            if (obj && obj.type === 'i-text') {
+                obj.set('fontFamily', fontFamilySelect.value);
                 fabricCanvas.renderAll();
-                recordHistory();
+                saveHistoryState();
             }
         });
 
-        // Propriedades de Fonte (Família, Tamanho, Negrito, Itálico)
-        fontFamilySelect.addEventListener('change', (e) => {
-            const activeObj = fabricCanvas.getActiveObject();
-            if (activeObj && activeObj.type === 'i-text') {
-                activeObj.set('fontFamily', e.target.value);
+        fontSizeInput.addEventListener('input', () => {
+            const obj = fabricCanvas.getActiveObject();
+            if (obj && obj.type === 'i-text') {
+                obj.set('fontSize', parseInt(fontSizeInput.value, 10) || 12);
                 fabricCanvas.renderAll();
-                recordHistory();
-            }
-        });
-
-        fontSizeInput.addEventListener('input', (e) => {
-            const activeObj = fabricCanvas.getActiveObject();
-            if (activeObj && activeObj.type === 'i-text') {
-                activeObj.set('fontSize', parseInt(e.target.value, 10) || 16);
-                fabricCanvas.renderAll();
-                recordHistory();
+                saveHistoryState();
             }
         });
 
         btnBold.addEventListener('click', () => {
-            const activeObj = fabricCanvas.getActiveObject();
-            if (activeObj && activeObj.type === 'i-text') {
-                const isBold = activeObj.fontWeight === 'bold';
-                activeObj.set('fontWeight', isBold ? 'normal' : 'bold');
-                btnBold.classList.toggle('bg-indigo-600', !isBold);
+            const isCurrentlyBold = btnBold.classList.toggle('bg-indigo-600');
+            const obj = fabricCanvas.getActiveObject();
+            if (obj && obj.type === 'i-text') {
+                obj.set('fontWeight', isCurrentlyBold ? 'bold' : 'normal');
                 fabricCanvas.renderAll();
-                recordHistory();
+                saveHistoryState();
             }
         });
 
         btnItalic.addEventListener('click', () => {
-            const activeObj = fabricCanvas.getActiveObject();
-            if (activeObj && activeObj.type === 'i-text') {
-                const isItalic = activeObj.fontStyle === 'italic';
-                activeObj.set('fontStyle', isItalic ? 'normal' : 'italic');
-                btnItalic.classList.toggle('bg-indigo-600', !isItalic);
+            const isCurrentlyItalic = btnItalic.classList.toggle('bg-indigo-600');
+            const obj = fabricCanvas.getActiveObject();
+            if (obj && obj.type === 'i-text') {
+                obj.set('fontStyle', isCurrentlyItalic ? 'italic' : 'normal');
                 fabricCanvas.renderAll();
-                recordHistory();
+                saveHistoryState();
             }
         });
 
-        // Trazer para Frente
+        strokeColorInput.addEventListener('input', () => {
+            const color = strokeColorInput.value;
+            if (fabricCanvas.isDrawingMode) {
+                fabricCanvas.freeDrawingBrush.color = color;
+            }
+            const obj = fabricCanvas.getActiveObject();
+            if (!obj) return;
+            if (obj.type === 'i-text') {
+                obj.set('fill', color);
+            } else {
+                obj.set('stroke', color);
+            }
+            fabricCanvas.renderAll();
+            saveHistoryState();
+        });
+
+        fillColorInput.addEventListener('input', () => {
+            const color = fillColorInput.value;
+            const obj = fabricCanvas.getActiveObject();
+            if (obj && obj.type !== 'i-text') {
+                obj.set('fill', color);
+                fabricCanvas.renderAll();
+                saveHistoryState();
+            }
+        });
+
+        transparentFillBtn.addEventListener('click', () => {
+            const obj = fabricCanvas.getActiveObject();
+            if (obj && obj.type !== 'i-text') {
+                obj.set('fill', 'transparent');
+                fabricCanvas.renderAll();
+                saveHistoryState();
+            }
+        });
+
+        strokeWidthInput.addEventListener('input', () => {
+            const width = parseInt(strokeWidthInput.value, 10) || 0;
+            if (fabricCanvas.isDrawingMode) {
+                fabricCanvas.freeDrawingBrush.width = width || 1;
+            }
+            const obj = fabricCanvas.getActiveObject();
+            if (obj && obj.type !== 'i-text') {
+                obj.set('strokeWidth', width);
+                fabricCanvas.renderAll();
+                saveHistoryState();
+            }
+        });
+
+        // Trazer para frente e Excluir objeto
         document.getElementById('bring-front-btn').addEventListener('click', () => {
-            const activeObj = fabricCanvas.getActiveObject();
-            if (activeObj) {
-                fabricCanvas.bringToFront(activeObj);
+            const obj = fabricCanvas.getActiveObject();
+            if (obj) {
+                fabricCanvas.bringToFront(obj);
                 fabricCanvas.renderAll();
-                recordHistory();
+                saveHistoryState();
             }
         });
 
-        // Excluir Objeto Selecionado
-        function deleteSelectedObject() {
+        function deleteSelectedObjects() {
             const activeObjects = fabricCanvas.getActiveObjects();
             if (activeObjects.length) {
+                activeObjects.forEach(obj => fabricCanvas.remove(obj));
                 fabricCanvas.discardActiveObject();
-                activeObjects.forEach((obj) => fabricCanvas.remove(obj));
                 fabricCanvas.renderAll();
-                recordHistory();
+                saveHistoryState();
             }
         }
-        document.getElementById('delete-obj-btn').addEventListener('click', deleteSelectedObject);
 
-        // Atalhos de Teclado (Delete, Ctrl+Z, Ctrl+Y)
+        document.getElementById('delete-obj-btn').addEventListener('click', deleteSelectedObjects);
+
+        // Atalhos de teclado (Delete e Ctrl+Z / Ctrl+Y)
         document.addEventListener('keydown', (e) => {
             const activeObj = fabricCanvas.getActiveObject();
-            // Não dispara atalhos se o usuário estiver digitando dentro de uma caixa de texto
             if (activeObj && activeObj.isEditing) return;
 
             if (e.key === 'Delete' || e.key === 'Backspace') {
-                if (activeObj && document.activeElement.tagName !== 'INPUT') {
+                if (activeObj) {
                     e.preventDefault();
-                    deleteSelectedObject();
+                    deleteSelectedObjects();
                 }
             } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
                 e.preventDefault();
@@ -1066,21 +1321,21 @@
             }
         });
 
-        // ================= EXPORTAÇÃO DO PDF EDITADO (ALTA RESOLUÇÃO) =================
+        // ================= EXPORTAÇÃO E COMPILAÇÃO DO PDF FINAL =================
         exportPdfBtn.addEventListener('click', async () => {
-            if (!state.pdfBytes) return;
+            if (!state.pdfDoc || !state.pdfBytes) return;
 
             try {
-                showLoading('Compilando e gerando seu novo PDF...');
+                showLoading('Compilando e gerando seu PDF editado...');
                 saveCurrentPageState();
 
-                // Carrega o PDF original com pdf-lib
-                const pdfLibDoc = await PDFLib.PDFDocument.load(state.pdfBytes);
+                const { PDFDocument } = PDFLib;
+                const pdfLibDoc = await PDFDocument.load(state.pdfBytes);
                 const pages = pdfLibDoc.getPages();
 
-                // Para cada página que possui edições, renderiza um canvas offscreen em 3x DPI
-                // e incorpora como imagem PNG transparente perfeitamente alinhada sobre a página original
-                const exportMultiplier = 3; // 3x resolução (aprox. 216-300 DPI) para textos e vetores super nítidos
+                // Cria um canvas oculto temporário para renderizar as edições de cada página em alta resolução (3x)
+                const tempCanvasEl = document.createElement('canvas');
+                const tempFabric = new fabric.StaticCanvas(tempCanvasEl);
 
                 for (let i = 0; i < pages.length; i++) {
                     const pageNum = i + 1;
@@ -1089,61 +1344,54 @@
                     if (pageJson && pageJson.objects && pageJson.objects.length > 0) {
                         const pdfPage = pages[i];
                         const { width, height } = pdfPage.getSize();
+                        const exportMultiplier = 3; // Alta nitidez (216 DPI) para textos e vetores
 
-                        // Cria um canvas temporário invisível do Fabric.js
-                        const tempCanvasEl = document.createElement('canvas');
-                        const tempFabric = new fabric.StaticCanvas(tempCanvasEl, {
-                            width: width,
-                            height: height
+                        tempFabric.clear();
+                        tempFabric.setDimensions({
+                            width: width * exportMultiplier,
+                            height: height * exportMultiplier
                         });
+                        tempFabric.setZoom(exportMultiplier);
 
                         await new Promise((resolve) => {
                             tempFabric.loadFromJSON(pageJson, () => {
-                                // Remove guias pontilhadas das caixas "Cobrir/Apagar" antes de salvar
-                                tempFabric.getObjects().forEach(obj => {
-                                    if (obj.strokeDashArray && obj.stroke === '#cbd5e1') {
-                                        obj.set('stroke', 'transparent');
-                                    }
-                                });
                                 tempFabric.renderAll();
                                 resolve();
                             });
                         });
 
-                        // Exporta a camada de edições em PNG de altíssima qualidade
+                        // Converte a camada de edição da página em PNG transparente
                         const overlayDataUrl = tempFabric.toDataURL({
                             format: 'png',
-                            multiplier: exportMultiplier
+                            multiplier: 1
                         });
 
-                        const pngImage = await pdfLibDoc.embedPng(overlayDataUrl);
-                        pdfPage.drawImage(pngImage, {
+                        const overlayImage = await pdfLibDoc.embedPng(overlayDataUrl);
+                        pdfPage.drawImage(overlayImage, {
                             x: 0,
                             y: 0,
                             width: width,
                             height: height
                         });
-
-                        tempFabric.dispose();
                     }
                 }
 
-                // Salva e inicia o download automático do novo PDF
+                // Gera os bytes finais e dispara o download no navegador
                 const modifiedPdfBytes = await pdfLibDoc.save();
                 const blob = new Blob([modifiedPdfBytes], { type: 'application/pdf' });
-                const downloadUrl = URL.createObjectURL(blob);
+                const url = URL.createObjectURL(blob);
 
-                const a = document.createElement('a');
-                a.href = downloadUrl;
-                a.download = state.fileName;
-                document.body.appendChild(a);
-                a.click();
-                document.body.removeChild(a);
-                URL.revokeObjectURL(downloadUrl);
+                const downloadLink = document.createElement('a');
+                downloadLink.href = url;
+                downloadLink.download = state.fileName;
+                document.body.appendChild(downloadLink);
+                downloadLink.click();
+                document.body.removeChild(downloadLink);
+                URL.revokeObjectURL(url);
 
                 showToast('PDF editado baixado com sucesso!', 'success');
             } catch (err) {
-                console.error('Erro na exportação:', err);
+                console.error(err);
                 showToast('Ocorreu um erro ao gerar o PDF final.', 'error');
             } finally {
                 hideLoading();
